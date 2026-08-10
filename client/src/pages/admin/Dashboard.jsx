@@ -19,6 +19,7 @@ import DashboardHero from "../../components/admin/dashboard/DashboardHero";
 import KpiCard from "../../components/admin/dashboard/KpiCard";
 import AIInsightsPanel from "../../components/admin/dashboard/AIInsightsPanel";
 import LiveActivityFeed from "../../components/admin/dashboard/LiveActivityFeed";
+import AnniversarySuggestionsPanel from "../../components/admin/dashboard/AnniversarySuggestionsPanel";
 import ActiveShowCard from "../../components/admin/dashboard/ActiveShowCard";
 import FloatingQuickActions from "../../components/admin/dashboard/FloatingQuickActions";
 
@@ -159,6 +160,10 @@ const Dashboard = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-10">
         <AIInsightsPanel dashboardData={dashboardData} analytics={analytics} currency={currency} />
         <LiveActivityFeed />
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 mb-10">
+        <AnniversarySuggestionsPanel theaterId={theaterId} />
       </div>
 
       <div className="flex flex-wrap items-end justify-between gap-4 mb-5">

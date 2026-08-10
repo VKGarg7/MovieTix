@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMotionValue, motion, useSpring, useTransform } from "framer-motion";
 import Loading from "../../components/Loading";
 import { SparklesIcon } from "lucide-react";
@@ -29,7 +30,8 @@ const nextDateForDayOfWeek = (dayOfWeek) => {
 };
 
 const AddShows = () => {
-  const { axios, user, image_base_url, fetchTheaters, fetchScreens } = useAppContext();
+  const { axios, user, getToken, image_base_url, fetchTheaters, fetchScreens } = useAppContext();
+  const [searchParams] = useSearchParams();
 
   const currency = import.meta.env.VITE_CURRENCY;
   const [nowPlayingMovies, setNowPlayingMovies] = useState([]);
@@ -182,6 +184,29 @@ const AddShows = () => {
     // excluded so this only re-runs when the user changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, fetchTheaters]);
+
+  const prefillAppliedRef = useRef(false);
+  useEffect(() => {
+    const movieId = searchParams.get("movieId");
+    if (!user || !movieId || prefillAppliedRef.current) return;
+    prefillAppliedRef.current = true;
+
+    const applyPrefill = async () => {
+      try {
+        const { data } = await axios.get(`/api/show/movie/${movieId}`, {
+          headers: { Authorization: `Bearer ${await getToken()}` },
+        });
+        if (data.success && data.movie) {
+          const movie = { ...data.movie, id: data.movie._id };
+          setNowPlayingMovies((prev) => (prev.some((m) => m.id === movie.id) ? prev : [movie, ...prev]));
+          setSelectedMovie(movie.id);
+        }
+      } catch (error) {
+        console.error("Failed to prefill movie from suggestion:", error);
+      }
+    };
+    applyPrefill();
+  }, [user, searchParams, axios, getToken]);
 
   useEffect(() => {
     if (searchTerm.length < 2) {
