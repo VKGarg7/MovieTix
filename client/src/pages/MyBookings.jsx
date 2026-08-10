@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { EyeOffIcon, XIcon, TicketIcon, HistoryIcon, GiftIcon, UsersIcon, ClockIcon, SparklesIcon, WalletCardsIcon, RepeatIcon, ClapperboardIcon, RadioTowerIcon } from "lucide-react";
+import { EyeOffIcon, XIcon, TicketIcon, HistoryIcon, GiftIcon, UsersIcon, ClockIcon, SparklesIcon, WalletCardsIcon, RepeatIcon, ClapperboardIcon, RadioTowerIcon, CloudLightningIcon } from "lucide-react";
 import Loading from "../components/Loading";
 import PageHeader from "../components/cinematic/PageHeader";
 import timeFormat from "../lib/timeFormat";
 import { dateFormat } from "../lib/dateFomat";
+import { resolvePosterUrl } from "../lib/posterUrl";
 import { useAppContext } from "../context/useAppContext";
 import { Link, useLocation } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -12,6 +13,8 @@ import useFetchOnUser from "../hooks/useFetchOnUser";
 import useScrollToHash from "../hooks/useScrollToHash";
 import BingePass from "../components/BingePass";
 import TicketTransferModal from "../components/TicketTransferModal";
+import WeatherRescheduleModal from "../components/WeatherRescheduleModal";
+import PhotoFrameModal from "../components/PhotoFrameModal";
 import EmotionalPulsePrompt from "../components/EmotionalPulsePrompt";
 import LeaveNowReminderOptIn from "../components/LeaveNowReminderOptIn";
 import TrailerVoteWidget from "../components/TrailerVoteWidget";
@@ -98,6 +101,8 @@ const MyBookings = () => {
   const [waitlistEntries, setWaitlistEntries] = useState([]);
   const [leavingWaitlistShowId, setLeavingWaitlistShowId] = useState(null);
   const [transferModalBooking, setTransferModalBooking] = useState(null);
+  const [weatherModalBooking, setWeatherModalBooking] = useState(null);
+  const [frameModalBooking, setFrameModalBooking] = useState(null);
 
   const getMyBookings = async (category, targetPage) => {
     try {
@@ -614,7 +619,7 @@ const MyBookings = () => {
                 ) : (
                   <>
                     <img
-                      src={image_base_url + item.show.movie.poster_path}
+                      src={resolvePosterUrl(item.show.movie.poster_path, image_base_url)}
                       alt=""
                       loading="lazy"
                       decoding="async"
@@ -709,6 +714,17 @@ const MyBookings = () => {
                   </motion.button>
                 }
 
+                {item.isPaid && item.status !== "cancelled" && item.status !== "pending-cancellation" && item.show?.movie && !item.show.movie.isMysteryMovie &&
+                  <motion.button
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => setFrameModalBooking(item)}
+                    className="border border-primary text-primary px-4 py-1.5 mb-3 text-sm rounded-full font-medium cursor-pointer disabled:opacity-50 hover:bg-primary/10 transition-colors"
+                  >
+                    Generate Photo Frame
+                  </motion.button>
+                }
+
                 {!item.isPaid && item.status !== "cancelled" &&
                   <motion.a
                     whileHover={{ scale: 1.03 }}
@@ -719,6 +735,22 @@ const MyBookings = () => {
                     Pay Now
                   </motion.a>
                 }
+                {item.weatherRescheduleEligible && item.isPaid && item.status === "confirmed" && (
+                  <div className="w-full md:max-w-xs mb-3 glass-panel p-3 border border-primary/40">
+                    <p className="text-xs text-primary font-medium flex items-center gap-1.5 mb-1.5">
+                      <CloudLightningIcon className="w-3.5 h-3.5" />
+                      {item.weatherRescheduleReason || "Severe weather advisory"} near your theater
+                    </p>
+                    <motion.button
+                      whileHover={{ scale: 1.03 }}
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => setWeatherModalBooking(item)}
+                      className="w-full px-4 py-1.5 text-xs bg-primary rounded-full font-medium cursor-pointer"
+                    >
+                      Reschedule free, no penalty
+                    </motion.button>
+                  </div>
+                )}
                 {canTransfer(item) &&
                   <motion.button
                     whileHover={{ scale: 1.03 }}
@@ -835,6 +867,29 @@ const MyBookings = () => {
             setTransferModalBooking(null);
             getMyBookings(activeTab, page);
           }}
+        />
+      )}
+
+      {weatherModalBooking && (
+        <WeatherRescheduleModal
+          booking={weatherModalBooking}
+          onClose={() => setWeatherModalBooking(null)}
+          onDone={() => {
+            setWeatherModalBooking(null);
+            getMyBookings(activeTab, page);
+            refreshTabCounts();
+          }}
+          onRefund={(bookingId) => {
+            setWeatherModalBooking(null);
+            handleCancel(bookingId);
+          }}
+        />
+      )}
+
+      {frameModalBooking && (
+        <PhotoFrameModal
+          booking={frameModalBooking}
+          onClose={() => setFrameModalBooking(null)}
         />
       )}
     </div>
