@@ -41,6 +41,7 @@ import MetaChip from "../components/cinematic/MetaChip";
 import RatingStars from "../components/cinematic/RatingStars";
 import ReviewCard from "../components/cinematic/ReviewCard";
 import EmotionalBreakdown from "../components/cinematic/EmotionalBreakdown";
+import CommunityCaptionsSection from "../components/cinematic/CommunityCaptionsSection";
 import { getTheaterPresentation } from "../lib/theaterPresentation";
 import { EASE_CINEMATIC } from "../lib/motion";
 import { dummyTrailers } from "../assets/assets";
@@ -95,6 +96,7 @@ const MovieDetails = () => {
   const [isFollowing, setIsFollowing] = useState(false);
   const [followLoading, setFollowLoading] = useState(false);
   const [hasWatched, setHasWatched] = useState(false);
+  const [captionLanguages, setCaptionLanguages] = useState([]);
 
   const [theaters, setTheaters] = useState([]);
   const [activeTheater, setActiveTheater] = useState(selectedTheater || null);
@@ -157,6 +159,15 @@ const MovieDetails = () => {
         setEmotionalBreakdown(data.breakdown);
         setEmotionalTotal(data.total);
       }
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  const getCaptions = async () => {
+    try {
+      const { data } = await axios.get(`/api/captions/${id}`);
+      if (data.success) setCaptionLanguages(data.languages);
     } catch (error) {
       console.error(error);
     }
@@ -324,6 +335,7 @@ const MovieDetails = () => {
     getShow();
     getReviews();
     getEmotionalBreakdown();
+    getCaptions();
     getSimilarMovies();
     getTheaters();
     // re-run when the movie id or active theater changes, not on every render
@@ -911,6 +923,17 @@ const MovieDetails = () => {
             )}
           </RevealSection>
         )}
+
+        <RevealSection className="mt-24">
+          <CommunityCaptionsSection
+            movieId={id}
+            user={user}
+            hasWatched={hasWatched}
+            getToken={getToken}
+            languages={captionLanguages}
+            onSubmitted={getCaptions}
+          />
+        </RevealSection>
 
         {similarMovies.length > 0 && (
           <RevealSection className="mt-16">
