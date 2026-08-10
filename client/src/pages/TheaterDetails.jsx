@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { useParams } from "react-router-dom";
 import { MapPinIcon, StarIcon, NavigationIcon } from "lucide-react";
 import OccupancyBar from "../components/OccupancyBar";
+import ClubSection from "../components/ClubSection";
 import Loading from "../components/Loading";
 import TheaterArt from "../components/cinematic/TheaterArt";
 import { getTheaterPresentation, AMENITIES } from "../lib/theaterPresentation";
@@ -105,6 +106,8 @@ const TheaterDetails = () => {
           })}
         </motion.div>
       )}
+
+      {theater && <ClubSection theaterId={theater._id} />}
 
       <p className="section-eyebrow mb-2">Right Now</p>
       <p className="text-2xl font-display font-medium mb-8">Live Occupancy — Next 24 Hours</p>
