@@ -2,7 +2,10 @@ import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { XIcon } from "lucide-react";
 
-const EditShowModal = ({ show, dateTime, setDateTime, price, setPrice, onSave, onClose, saving }) => (
+const EditShowModal = ({
+  show, dateTime, setDateTime, price, setPrice, onSave, onClose, saving,
+  auctionSeatId, setAuctionSeatId, auctionClosesAt, setAuctionClosesAt, onOpenAuction, auctionSaving,
+}) => (
   <AnimatePresence>
     {show && (
       <motion.div
@@ -64,6 +67,38 @@ const EditShowModal = ({ show, dateTime, setDateTime, price, setPrice, onSave, o
               Cancel
             </button>
           </div>
+
+          {show.auctionSeat ? (
+            <p className="text-xs text-amber-400 mt-4">
+              Seat {show.auctionSeat} is currently up for silent auction on this show.
+            </p>
+          ) : (
+            <div className="mt-5 pt-4 border-t border-white/10">
+              <p className="text-xs text-gray-500 mb-2">Flag a seat for silent auction (premiere shows)</p>
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  placeholder="Seat ID, e.g. A1"
+                  value={auctionSeatId}
+                  onChange={(e) => setAuctionSeatId(e.target.value.toUpperCase())}
+                  className="w-full bg-white/[0.03] border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400/40"
+                />
+                <input
+                  type="datetime-local"
+                  value={auctionClosesAt}
+                  onChange={(e) => setAuctionClosesAt(e.target.value)}
+                  className="w-full bg-white/[0.03] border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400/40"
+                />
+                <button
+                  onClick={onOpenAuction}
+                  disabled={auctionSaving || !auctionSeatId || !auctionClosesAt}
+                  className="w-full py-2 rounded-lg text-sm font-medium bg-amber-500 text-black disabled:opacity-50 cursor-pointer"
+                >
+                  {auctionSaving ? "Opening..." : "Open Seat Auction"}
+                </button>
+              </div>
+            </div>
+          )}
         </motion.div>
       </motion.div>
     )}

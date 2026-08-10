@@ -3,6 +3,7 @@ import { ArrowRight, CalendarIcon, ClockIcon, StarIcon, PlayCircleIcon } from "l
 import { useNavigate } from "react-router-dom";
 import { motion, useScroll, useTransform } from "framer-motion";
 import { useAppContext } from "../context/useAppContext";
+import { resolvePosterUrl } from "../lib/posterUrl";
 import AnimatedTitle from "./cinematic/AnimatedTitle";
 import FloatingPoster from "./cinematic/universe/FloatingPoster";
 import MetaChip from "./cinematic/MetaChip";
@@ -40,7 +41,7 @@ const HeroSection = () => {
   const runtimeLabel = runtimeMin ? `${Math.floor(runtimeMin / 60)}h ${runtimeMin % 60}m` : "2h 30m";
   const overview = featured?.overview || "In a post-apocalyptic world where cities ride on wheels and consume each other to survive, two people meet in London and try to stop a conspiracy.";
   const rating = featured?.vote_average;
-  const posterSrc = featured ? image_base_url + (featured.poster_path || featured.backdrop_path) : "/backgroundImage.png";
+  const posterSrc = featured ? resolvePosterUrl(featured.poster_path || featured.backdrop_path, image_base_url) : "/backgroundImage.png";
 
   const goToMovie = () => {
     if (featured) {

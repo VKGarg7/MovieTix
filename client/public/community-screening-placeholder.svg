@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450" viewBox="0 0 300 450">
+  <rect width="300" height="450" fill="#0B0B10"/>
+  <g fill="none" stroke="#F84565" stroke-width="2" opacity="0.6">
+    <rect x="90" y="165" width="120" height="90" rx="8"/>
+    <circle cx="150" cy="210" r="22"/>
+  </g>
+  <text x="50%" y="290" font-family="sans-serif" font-size="16" fill="#999" text-anchor="middle">Community Screening</text>
+</svg>

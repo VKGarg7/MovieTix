@@ -101,7 +101,7 @@ const WeatherRescheduleModal = ({ booking, onClose, onDone, onRefund }) => {
       ) : (
         <div className="text-center py-4">
           <p className="text-sm text-gray-300 mb-4">
-            No other showtimes for this movie are available within 7 days.
+            {fallback || "No other showtimes for this movie are available within 7 days."}
           </p>
           <button
             onClick={() => onRefund(booking._id)}

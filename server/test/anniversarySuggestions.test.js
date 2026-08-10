@@ -2,11 +2,10 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { startTestDb, stopTestDb, clearTestDb } from './helpers/testDb.js';
 import { createTestTheater, createTestScreen, createTestMovie, createTestShow } from './helpers/factories.js';
 
-let Show, findQualifyingAnniversary, computeOccupancyConfidence, buildRationale, buildMarketingCopy;
+let findQualifyingAnniversary, computeOccupancyConfidence, buildRationale, buildMarketingCopy;
 
 beforeAll(async () => {
     await startTestDb();
-    ({ default: Show } = await import('../models/Show.js'));
     ({ findQualifyingAnniversary, computeOccupancyConfidence, buildRationale, buildMarketingCopy } =
         await import('../utils/anniversarySuggestions.js'));
 });

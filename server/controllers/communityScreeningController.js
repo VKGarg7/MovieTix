@@ -247,7 +247,7 @@ export const approveScreeningRequest = asyncHandler(async (req, res) => {
         throw new AppError('The requesting host is no longer verified/eligible', 409, 'HOST_NOT_ELIGIBLE');
     }
 
-    const PLACEHOLDER_POSTER_PATH = '/community-screening-placeholder.png';
+    const PLACEHOLDER_POSTER_PATH = '/community-screening-placeholder.svg';
     const movie = await mongoose.model('Movie').create({
         _id: new mongoose.Types.ObjectId().toString(),
         title: request.filmTitle,

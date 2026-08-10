@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { PlayCircleIcon, TicketIcon, HeartIcon, SparklesIcon } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAppContext } from "../../context/useAppContext";
+import { resolvePosterUrl } from "../../lib/posterUrl";
 import TrailerModal from "./TrailerModal";
 import AIMatchRing from "./AIMatchRing";
 import { dummyTrailers } from "../../assets/assets";
@@ -55,7 +56,7 @@ const FeaturedRecommendation = ({ movie, reason, matchPercent }) => {
       className="relative w-full rounded-[32px] overflow-hidden glass-panel glass-panel-hover min-h-[420px] md:min-h-[480px] col-span-full"
     >
       <img
-        src={image_base_url + (movie.backdrop_path || movie.poster_path)}
+        src={resolvePosterUrl(movie.backdrop_path || movie.poster_path, image_base_url)}
         alt=""
         loading="lazy"
         decoding="async"
