@@ -12,7 +12,7 @@ import { buildBookingIcs } from '../utils/calendarEvent.js';
 import { buildPickupQrPng } from '../utils/qrCode.js';
 import { verifyPickupToken } from '../utils/pickupToken.js';
 import { isGoogleWalletConfigured, buildGoogleWalletSaveUrlForBooking, invalidateGoogleWalletPass } from '../utils/googleWallet.js';
-import { occupySeatsAtomic, releaseSeatsAndNotifyWaitlist } from '../utils/seatOperations.js';
+import { occupySeatsAtomic, releaseSeatsAtomic, occupySeatsIfFree, releaseSeatsAndNotifyWaitlist, getSeatCapacityInfo } from '../utils/seatOperations.js';
 import { SCREEN_WITH_THEATER, assertScreenBelongsToTheater, resolveTheaterContext } from '../utils/theaterScope.js';
 import { loadOwnedBooking } from '../utils/bookingOwnership.js';
 import { redeemCouponAtomic, releaseCouponAtomic } from './couponController.js';
@@ -24,6 +24,8 @@ import TicketTransfer from '../models/TicketTransfer.js';
 import { isMysteryRevealed } from '../utils/mysteryMovie.js';
 import { redeemBingePassCredit, refundBingePassCredit } from './subscriptionController.js';
 import { isShowBingePassEligible } from '../utils/bingePassEligibility.js';
+import { debitWalletAtomic, refundWalletAtomic } from '../utils/walletPricing.js';
+import { isMovieAllowedForSubProfile } from '../utils/contentFilter.js';
 
 const MAX_SNACK_QUANTITY_PER_ITEM = 10;
 
@@ -64,6 +66,7 @@ export const MAX_SEATS_PER_BOOKING = 5;
 export const runBookingCheckout = async ({
     userId, showId, selectedSeats, couponCode, requestedSnacks, redeemPoints, origin,
     skipSeatLock = false, extraBookingFields = {}, onSeatRollback, useBingePassCredit = false, giftCardCode,
+    walletSubProfileId,
 }) => {
     const rollbackSeats = onSeatRollback || (seats => releaseSeatsAndNotifyWaitlist(showId, seats));
 
@@ -268,6 +271,41 @@ export const runBookingCheckout = async ({
         return { booking, session: null };
     }
 
+    if (walletSubProfileId) {
+        const totalDue = finalAmount + snacksAmount;
+        try {
+            await debitWalletAtomic(walletSubProfileId, totalDue);
+        } catch (error) {
+            await rollbackSeats(selectedSeats);
+            if (redeemedCoupon) {
+                await releaseCouponAtomic(redeemedCoupon.code);
+            }
+            if (pointsDiscountAmount > 0) {
+                await refundRedeemedPoints(userId, booking._id.toString());
+            }
+            if (bingePassUsage) {
+                await refundBingePassCredit({ userId, bookingId: booking._id });
+            }
+            if (giftCardAmountUsed > 0) {
+                await refundGiftCardAtomic(redeemedGiftCardCode, giftCardAmountUsed);
+            }
+            await Booking.findByIdAndDelete(booking._id);
+            throw error;
+        }
+
+        booking.isPaid = true;
+        booking.status = 'confirmed';
+        booking.paymentLink = "";
+        await booking.save();
+
+        await inngest.send({
+            name: 'app/show.booked',
+            data: { bookingId: booking._id.toString() }
+        });
+
+        return { booking, session: null };
+    }
+
     try {
         const stripeInstance = new stripe(process.env.STRIPE_SECRET_KEY);
 
@@ -338,6 +376,9 @@ export const runBookingCheckout = async ({
         if (giftCardAmountUsed > 0) {
             await refundGiftCardAtomic(redeemedGiftCardCode, giftCardAmountUsed);
         }
+        if (walletSubProfileId) {
+            await refundWalletAtomic(walletSubProfileId, finalAmount + snacksAmount);
+        }
         await Booking.findByIdAndDelete(booking._id);
         throw error;
     }
@@ -361,8 +402,29 @@ export const createBooking = asyncHandler(async(req , res)=> {
         throw new AppError('useBingePassCredit must be a boolean', 400, 'INVALID_INPUT');
     }
 
+    let walletSubProfileId;
+    const extraBookingFields = {};
+
+    if (req.actingProfile?.type === 'sub') {
+        if (couponCode || giftCardCode || redeemPoints || useBingePassCredit) {
+            throw new AppError('Sub-profile bookings can only be paid from the wallet', 400, 'WALLET_ONLY');
+        }
+
+        const show = await Show.findById(showId).populate('movie');
+        if (!show) {
+            throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
+        }
+        if (!isMovieAllowedForSubProfile(show.movie, req.actingProfile.subProfileDoc)) {
+            throw new AppError('This movie is not available for this profile', 403, 'CONTENT_FILTERED');
+        }
+
+        walletSubProfileId = req.actingProfile.subProfileId;
+        extraBookingFields.bookedAsSubProfile = walletSubProfileId;
+    }
+
     const { booking, session } = await runBookingCheckout({
         userId, showId, selectedSeats, couponCode, requestedSnacks, redeemPoints, origin, useBingePassCredit, giftCardCode,
+        walletSubProfileId, extraBookingFields,
     });
 
     req.log.info({ bookingId: booking._id.toString(), showId, userId }, 'Booking created, checkout session started');
@@ -548,7 +610,9 @@ export const cancelBooking = asyncHandler(async(req, res) => {
     );
 
     try {
-        if (booking.paymentIntentId) {
+        if (booking.bookedAsSubProfile) {
+            await refundWalletAtomic(booking.bookedAsSubProfile, booking.amount);
+        } else if (booking.paymentIntentId) {
             const stripeInstance = new stripe(process.env.STRIPE_SECRET_KEY);
             await stripeInstance.refunds.create({ payment_intent: booking.paymentIntentId });
         }
@@ -584,6 +648,144 @@ export const cancelBooking = asyncHandler(async(req, res) => {
         await occupySeatsAtomic(booking.show, booking.bookedSeats, userId);
         booking.status = 'pending-cancellation';
         await booking.save();
+        throw error;
+    }
+});
+
+
+const RESCHEDULE_WINDOW_DAYS = 7;
+
+export const getRescheduleCandidates = asyncHandler(async (req, res) => {
+    const { userId } = req.auth();
+    const { bookingId } = req.params;
+
+    const booking = await loadOwnedBooking(bookingId, userId);
+    if (!booking.isPaid || booking.status !== 'confirmed') {
+        throw new AppError('Only paid, confirmed bookings are eligible for a weather reschedule', 400, 'NOT_WEATHER_ELIGIBLE');
+    }
+    if (!booking.weatherRescheduleEligible) {
+        throw new AppError('This booking is not currently eligible for a weather reschedule', 400, 'NOT_WEATHER_ELIGIBLE');
+    }
+
+    const currentShow = await Show.findById(booking.show);
+    if (!currentShow) {
+        throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
+    }
+
+    const now = new Date();
+    const windowEnd = new Date(now.getTime() + RESCHEDULE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const seatsNeeded = booking.bookedSeats.length;
+
+    const candidateShows = await Show.find({
+        movie: currentShow.movie,
+        showDateTime: { $gt: now, $lte: windowEnd },
+        isCancelled: { $ne: true },
+        _id: { $ne: currentShow._id },
+    }).populate(SCREEN_WITH_THEATER);
+
+    const candidates = candidateShows
+        .map(show => {
+            const { occupiedCount, totalCapacity } = getSeatCapacityInfo(show);
+            return {
+                showId: show._id.toString(),
+                showDateTime: show.showDateTime,
+                theaterName: show.screen?.theater?.name,
+                screenName: show.screen?.name,
+                freeSeats: totalCapacity - occupiedCount,
+            };
+        })
+        .filter(candidate => candidate.freeSeats >= seatsNeeded)
+        .sort((a, b) => a.showDateTime - b.showDateTime);
+
+    req.log.info({ bookingId, candidateCount: candidates.length }, 'Weather reschedule candidates fetched');
+
+    if (candidates.length === 0) {
+        return res.json({ success: true, eligible: true, seatsNeeded, candidates: [], fallback: 'refund' });
+    }
+
+    res.json({ success: true, eligible: true, seatsNeeded, candidates });
+});
+
+
+export const executeReschedule = asyncHandler(async (req, res) => {
+    const { userId } = req.auth();
+    const { bookingId } = req.params;
+    const { newShowId } = req.body;
+
+    if (!newShowId || typeof newShowId !== 'string') {
+        throw new AppError('newShowId is required', 400, 'INVALID_INPUT');
+    }
+
+    const booking = await loadOwnedBooking(bookingId, userId);
+    if (!booking.isPaid || booking.status !== 'confirmed') {
+        throw new AppError('Only paid, confirmed bookings are eligible for a weather reschedule', 400, 'NOT_WEATHER_ELIGIBLE');
+    }
+    if (!booking.weatherRescheduleEligible) {
+        throw new AppError('This booking is not currently eligible for a weather reschedule', 400, 'NOT_WEATHER_ELIGIBLE');
+    }
+    if (newShowId === booking.show) {
+        throw new AppError('newShowId must be different from the current show', 400, 'INVALID_INPUT');
+    }
+
+    const currentShow = await Show.findById(booking.show);
+    if (!currentShow) {
+        throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
+    }
+
+    const now = new Date();
+    const windowEnd = new Date(now.getTime() + RESCHEDULE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+
+    const newShow = await Show.findOne({
+        _id: newShowId,
+        movie: currentShow.movie,
+        showDateTime: { $gt: now, $lte: windowEnd },
+        isCancelled: { $ne: true },
+    }).populate('screen');
+    if (!newShow) {
+        throw new AppError('Selected show is not a valid reschedule target', 400, 'INVALID_RESCHEDULE_TARGET');
+    }
+
+    const seatCapacityByRow = buildSeatCapacityByRow(newShow.screen);
+    const freeSeatLabels = [];
+    for (const [rowLabel, seatCount] of seatCapacityByRow) {
+        for (let seatNum = 1; seatNum <= seatCount; seatNum++) {
+            const seatId = `${rowLabel}${seatNum}`;
+            if (!newShow.occupiedSeats?.[seatId]) freeSeatLabels.push(seatId);
+        }
+    }
+
+    const seatsNeeded = booking.bookedSeats.length;
+    const preferredSeats = booking.bookedSeats.filter(seat => freeSeatLabels.includes(seat));
+    const remainingNeeded = seatsNeeded - preferredSeats.length;
+    const fillerSeats = freeSeatLabels.filter(seat => !preferredSeats.includes(seat)).slice(0, remainingNeeded);
+    const chosenSeats = [...preferredSeats, ...fillerSeats];
+
+    if (chosenSeats.length < seatsNeeded) {
+        throw new AppError('Selected show no longer has enough free seats', 409, 'SEATS_UNAVAILABLE');
+    }
+
+    const claimedShow = await occupySeatsIfFree(newShowId, chosenSeats, userId);
+    if (!claimedShow) {
+        throw new AppError('Selected seats are no longer available, please choose another show', 409, 'SEATS_UNAVAILABLE');
+    }
+
+    try {
+        await releaseSeatsAndNotifyWaitlist(booking.show, booking.bookedSeats);
+
+        booking.weatherRescheduledFrom = booking.show;
+        booking.show = newShowId;
+        booking.bookedSeats = chosenSeats;
+        booking.weatherRescheduleEligible = false;
+        booking.weatherRescheduleReason = null;
+        booking.weatherRescheduledAt = new Date();
+        await booking.save();
+
+        req.log.info({ bookingId, fromShow: booking.weatherRescheduledFrom, toShow: newShowId }, 'Booking rescheduled due to weather advisory');
+        res.json({ success: true, message: 'Booking rescheduled', booking });
+    } catch (error) {
+        req.log.error({ err: error, bookingId }, 'Reschedule failed after claiming new seats, rolling back');
+        await releaseSeatsAtomic(newShowId, chosenSeats);
+        await occupySeatsAtomic(booking.show, booking.bookedSeats, userId);
         throw error;
     }
 });

@@ -50,8 +50,12 @@ const SeatLayout = () => {
   const [previewSeat, setPreviewSeat] = useState(null);
   const [bingePassEligibility, setBingePassEligibility] = useState(null);
   const [useBingePassCredit, setUseBingePassCredit] = useState(false);
+  const [auction, setAuction] = useState(null);
+  const [bidInput, setBidInput] = useState('');
+  const [bidLoading, setBidLoading] = useState(false);
 
-  const {axios , getToken , user , selectedTheater , fetchShowDetails} = useAppContext();
+  const {axios , getToken , user , selectedTheater , fetchShowDetails, actingProfile} = useAppContext();
+  const isSubProfileBooking = actingProfile?.type === "sub";
 
   const getShow = async () => {
     const data = await fetchShowDetails(id, selectedTheater?._id);
@@ -115,6 +119,9 @@ const SeatLayout = () => {
     if( occupiedSeats.includes(seatId)){
       return toast("This seat is already occupied");
     }
+    if (auction && seatId === auction.seatId) {
+      return toast("This seat is up for silent auction — place a bid below instead");
+    }
     setSelectedSeats((prev) =>
       prev.includes(seatId)
         ? prev.filter((seat) => seat !== seatId)
@@ -138,6 +145,42 @@ const SeatLayout = () => {
       console.log(error);
     }
   }
+
+  const getAuction = async () => {
+    if (!selectedTime) return;
+    try {
+      const { data } = await axios.get(`/api/auction/show/${selectedTime.showId}`);
+      if (data.success) setAuction(data.auction);
+    } catch (error) {
+      console.log(error);
+    }
+  };
+
+  const placeBid = async () => {
+    if (!user) return toast.error("Please login to place a bid");
+    const amount = parseFloat(bidInput);
+    if (!Number.isFinite(amount) || amount <= 0) return toast.error("Enter a valid bid amount");
+    if (auction?.highestBid && amount <= auction.highestBid) {
+      return toast.error(`Bid must exceed the current highest bid of ${currency}${auction.highestBid}`);
+    }
+
+    setBidLoading(true);
+    try {
+      const { data } = await axios.post(
+        `/api/auction/${auction._id}/bid`,
+        { amount },
+        { headers: { Authorization: `Bearer ${await getToken()}` } }
+      );
+      if (data.success) {
+        setAuction((prev) => ({ ...prev, highestBid: data.highestBid, bidCount: (prev?.bidCount || 0) + 1 }));
+        setBidInput('');
+        toast.success("Bid placed!");
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Failed to place bid");
+    }
+    setBidLoading(false);
+  };
 
   const handleJoinWaitlist = async () => {
     if (!user) return toast.error("Please login to join the waitlist");
@@ -249,13 +292,20 @@ const SeatLayout = () => {
           return toast.error("Please select a time and seats to book");
 
       const {data} = await axios.post('/api/booking/create' ,
-        { showId: selectedTime.showId, selectedSeats, couponCode: appliedCoupon?.code || undefined, snacks: selectedSnacks, redeemPoints: pointsToRedeem || undefined, useBingePassCredit },
+        {
+          showId: selectedTime.showId, selectedSeats,
+          couponCode: isSubProfileBooking ? undefined : appliedCoupon?.code || undefined,
+          snacks: selectedSnacks,
+          redeemPoints: isSubProfileBooking ? undefined : (pointsToRedeem || undefined),
+          useBingePassCredit: isSubProfileBooking ? undefined : useBingePassCredit,
+          subProfileId: isSubProfileBooking ? actingProfile.subProfileId : undefined,
+        },
         {headers: {Authorization: `Bearer ${await getToken()}`}})
 
       if(data.success){
         if (data.isPaid) {
           playConfirm();
-          toast.success("Booking confirmed with Binge Pass credit!");
+          toast.success(isSubProfileBooking ? "Booking confirmed, paid from wallet!" : "Booking confirmed with Binge Pass credit!");
           navigate("/my-bookings");
         } else if (data.url) {
           window.location.href = data.url;
@@ -280,6 +330,7 @@ const SeatLayout = () => {
   useEffect(() => {
     if(selectedTime){
       getOccupiedSeats();
+      getAuction();
     }
     // only re-run when the selected time changes, not on every render
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -425,7 +476,6 @@ const SeatLayout = () => {
         )}
       </motion.div>
 
-      {/*seat layout*/}
       <div className="relative flex-1 flex flex-col items-center">
         <motion.h1
           initial={{ opacity: 0, y: 20 }}
@@ -509,7 +559,8 @@ const SeatLayout = () => {
               onSeatClick={handleSeatClick}
               seatState={(seatId) => ({
                 selected: selectedSeats.includes(seatId),
-                disabled: occupiedSeats.includes(seatId),
+                disabled: occupiedSeats.includes(seatId) || seatId === auction?.seatId,
+                extraClass: seatId === auction?.seatId ? "ring-2 ring-amber-400 animate-pulse" : undefined,
               })}
               onSeatPreview={(seatId) => {
                 const rows = selectedTime?.screen?.rows || [];
@@ -528,6 +579,36 @@ const SeatLayout = () => {
               imageUrl={previewSeat?.imageUrl}
               onClose={() => setPreviewSeat(null)}
             />
+
+            {auction && (
+              <div className="mt-6 w-full max-w-xs glass-panel px-4 py-4 border border-amber-400/40">
+                <p className="text-sm font-semibold text-amber-400">Silent Auction — Seat {auction.seatId}</p>
+                <p className="text-xs text-gray-400 mt-1">
+                  Closes {new Date(auction.closesAt).toLocaleString()}
+                </p>
+                <p className="text-sm mt-2">
+                  Current highest bid: <span className="font-medium">{auction.highestBid ? `${currency}${auction.highestBid}` : "No bids yet"}</span>
+                  <span className="text-gray-400 text-xs ml-1">({auction.bidCount} bid{auction.bidCount === 1 ? "" : "s"})</span>
+                </p>
+                <div className="flex gap-2 mt-3">
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Your bid amount"
+                    value={bidInput}
+                    onChange={(e) => setBidInput(e.target.value)}
+                    className="flex-1 glass-input"
+                  />
+                  <button
+                    onClick={placeBid}
+                    disabled={bidLoading}
+                    className="px-5 py-2.5 text-sm bg-amber-500 hover:bg-amber-400 text-black font-medium transition-colors rounded-full cursor-pointer disabled:opacity-50"
+                  >
+                    {bidLoading ? "..." : "Bid"}
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
 
@@ -659,6 +740,7 @@ const SeatLayout = () => {
             total={total}
             onCheckout={bookTickets}
             disabled={selectedTime?.isSoldOut}
+            walletBalance={isSubProfileBooking ? actingProfile.subProfileDoc?.walletBalance : undefined}
           />
         </div>
       </div>

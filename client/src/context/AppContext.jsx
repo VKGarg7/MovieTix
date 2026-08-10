@@ -8,10 +8,14 @@ import { AppContext } from "./appContextObject";
 axios.defaults.baseURL = import.meta.env.VITE_BASE_URL
 
 const getTokenRef = { current: null };
+const actingProfileRef = { current: null };
 axios.interceptors.request.use(async (config) => {
   if (getTokenRef.current) {
     const token = await getTokenRef.current();
     if (token) config.headers.Authorization = `Bearer ${token}`;
+  }
+  if (actingProfileRef.current?.type === "sub") {
+    config.headers["X-Acting-Profile"] = actingProfileRef.current.subProfileId;
   }
   return config;
 });
@@ -20,6 +24,7 @@ const SELECTED_CITY_KEY = "movietix_selected_city";
 const SELECTED_THEATER_KEY = "movietix_selected_theater";
 const REFERRAL_CODE_KEY = "movietix_referral_code";
 const SPOILER_SAFE_MODE_KEY = "movietix_spoiler_safe_mode";
+const ACTING_PROFILE_KEY = "movietix_acting_profile";
 
 export const AppProvider = ({ children }) => {
   const [isAdmin, setIsAdmin] = useState(false);
@@ -62,9 +67,21 @@ export const AppProvider = ({ children }) => {
     sessionStorage.setItem(SPOILER_SAFE_MODE_KEY, String(enabled));
   };
 
+  const [actingProfile, setActingProfileState] = useState(() => {
+    const stored = localStorage.getItem(ACTING_PROFILE_KEY);
+    return stored ? JSON.parse(stored) : { type: "parent" };
+  });
+  const setActingProfile = (profile) => {
+    setActingProfileState(profile);
+    localStorage.setItem(ACTING_PROFILE_KEY, JSON.stringify(profile));
+  };
+  useEffect(() => {
+    actingProfileRef.current = actingProfile;
+  }, [actingProfile]);
+
   const image_base_url = import.meta.env.VITE_TMDB_IMAGE_BASE_URL;
 
-  const { user } = useUser();
+  const { user, isLoaded: isUserLoaded } = useUser();
   const { getToken } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -181,11 +198,17 @@ export const AppProvider = ({ children }) => {
     if (user) {
       fetchIsAdmin();
       fetchFavoriteMovies();
+    } else if (isUserLoaded) {
+      // Only reset once Clerk has definitively resolved to "logged out" —
+      // isLoaded is false (and user is undefined) during the initial auth
+      // check on every page load, so resetting on that transient state would
+      // wipe the acting profile out of localStorage on every refresh.
+      setActingProfile({ type: "parent" });
     }
     // fetchIsAdmin/fetchFavoriteMovies close over getToken/location/navigate,
     // which aren't referentially stable — only re-run this when the user changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user, isUserLoaded]);
 
   const value = {
     axios,
@@ -209,6 +232,8 @@ export const AppProvider = ({ children }) => {
     setSelectedTheater,
     spoilerSafeMode,
     setSpoilerSafeMode,
+    actingProfile,
+    setActingProfile,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

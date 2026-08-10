@@ -18,6 +18,7 @@ import { useSound } from "../context/SoundContext";
 import { motion, AnimatePresence } from "framer-motion";
 import MagneticButton from "./cinematic/MagneticButton";
 import ProfileMenu from "./cinematic/ProfileMenu";
+import ProfileSwitcher from "./ProfileSwitcher";
 
 const navLinks = [
   { to: "/", label: "Home" },
@@ -98,7 +99,6 @@ const Navbar = ({ onChangeLocation }) => {
         />
       </Link>
 
-      {/* center floating glass pill nav */}
       <div
         className={`max-md:fixed max-md:inset-0 max-md:h-screen max-md:w-full max-md:flex max-md:flex-col max-md:items-center max-md:justify-center z-50 flex md:flex-row items-center gap-8 min-md:px-8 py-3 min-md:rounded-full backdrop-blur-3xl bg-black/85 md:bg-white/[0.055] border border-white/[0.09] transition-all duration-500 ${
           scrolled ? "md:shadow-[0_8px_40px_-8px_rgba(0,0,0,0.6)]" : ""
@@ -227,6 +227,8 @@ const Navbar = ({ onChangeLocation }) => {
             </span>
           )}
         </MagneticButton>
+
+        {user && <ProfileSwitcher />}
 
         {user && (
           <div className="relative">

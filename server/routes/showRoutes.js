@@ -1,5 +1,5 @@
 import express from "express"
-import { addShow, deleteShow, editMovie, editShow, getFlashSeats, getNowPlayingMovies, getOccupancyPulse, getShow, getShows, getSimilarMovies, searchBookableMovies, searchMovies, suggestShowtimes } from "../controllers/showController.js";
+import { addShow, deleteShow, editMovie, editShow, getFlashSeats, getMovieById, getNowPlayingMovies, getOccupancyPulse, getShow, getShows, getSimilarMovies, searchBookableMovies, searchMovies, suggestShowtimes } from "../controllers/showController.js";
 import { protectAdmin } from "../middleware/auth.js";
 import { publicApiLimiter } from "../middleware/rateLimit.js";
 
@@ -331,6 +331,34 @@ showRouter.get('/all/search' , publicApiLimiter, searchBookableMovies)
  *         $ref: '#/components/responses/ServerError'
  */
 showRouter.get('/similar/:movieId' , publicApiLimiter, getSimilarMovies)
+
+/**
+ * @openapi
+ * /show/movie/{movieId}:
+ *   get:
+ *     summary: Get a movie's raw record by id (admin use, e.g. prefilling the add-show form)
+ *     tags: [Show]
+ *     security:
+ *       - bearerAuth: []
+ *     description: "Auth: admin only."
+ *     parameters:
+ *       - in: path
+ *         name: movieId
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Movie record
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       403:
+ *         $ref: '#/components/responses/Forbidden'
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ *       500:
+ *         $ref: '#/components/responses/ServerError'
+ */
+showRouter.get('/movie/:movieId', protectAdmin, getMovieById)
 
 /**
  * @openapi

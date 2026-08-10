@@ -1,6 +1,7 @@
 import express from 'express';
-import { createBooking, getBookingStatus, getOccupiedSeats, cancelBooking, getBookingCalendar, getBookingPickupQr, verifyBookingPickup, getBookingWalletLink } from '../controllers/bookingController.js';
+import { createBooking, getBookingStatus, getOccupiedSeats, cancelBooking, getBookingCalendar, getBookingPickupQr, verifyBookingPickup, getBookingWalletLink, getRescheduleCandidates, executeReschedule } from '../controllers/bookingController.js';
 import { protectUser, protectAdmin } from '../middleware/auth.js';
+import { resolveActingProfile } from '../middleware/actingProfile.js';
 import { seatPollingLimiter } from '../middleware/rateLimit.js';
 
 const bookingRouter = express.Router();
@@ -46,7 +47,7 @@ const bookingRouter = express.Router();
  *       500:
  *         $ref: '#/components/responses/ServerError'
  */
-bookingRouter.post('/create', protectUser, createBooking);
+bookingRouter.post('/create', protectUser, resolveActingProfile, createBooking);
 
 /**
  * @openapi
@@ -142,6 +143,93 @@ bookingRouter.get('/status/:bookingId', protectUser, getBookingStatus);
  *         $ref: '#/components/responses/ServerError'
  */
 bookingRouter.post('/cancel/:bookingId', protectUser, cancelBooking);
+
+/**
+ * @openapi
+ * /booking/reschedule/{bookingId}/candidates:
+ *   get:
+ *     summary: List same-movie showtimes within 7 days available as a free weather reschedule
+ *     tags: [Booking]
+ *     security:
+ *       - bearerAuth: []
+ *     description: >
+ *       Auth: signed-in user (must own the booking). Only available for paid, confirmed
+ *       bookings currently flagged weatherRescheduleEligible by the weather-advisory cron.
+ *       Not subject to the normal cancellation cutoff window. If no candidates are found,
+ *       the response includes fallback: "refund" to signal the client should offer the
+ *       normal cancel/refund flow instead.
+ *     parameters:
+ *       - in: path
+ *         name: bookingId
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Candidate showtimes (possibly empty, with a refund fallback signal)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               eligible: true
+ *               seatsNeeded: 2
+ *               candidates:
+ *                 - showId: "abc123"
+ *                   showDateTime: "2026-08-10T18:30:00Z"
+ *                   theaterName: "PVR Central"
+ *                   screenName: "Screen 1"
+ *                   freeSeats: 40
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ *       500:
+ *         $ref: '#/components/responses/ServerError'
+ */
+bookingRouter.get('/reschedule/:bookingId/candidates', protectUser, getRescheduleCandidates);
+
+/**
+ * @openapi
+ * /booking/reschedule/{bookingId}:
+ *   post:
+ *     summary: Move a weather-eligible booking to a different same-movie show, at no cost
+ *     tags: [Booking]
+ *     security:
+ *       - bearerAuth: []
+ *     description: >
+ *       Auth: signed-in user (must own the booking). Bypasses the normal cancellation cutoff
+ *       window entirely — that is the point of this endpoint. Atomically claims seats on the
+ *       new show before releasing the old show's seats, so the booking is never left seatless.
+ *     parameters:
+ *       - in: path
+ *         name: bookingId
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [newShowId]
+ *             properties:
+ *               newShowId: { type: string }
+ *     responses:
+ *       200:
+ *         description: Booking rescheduled
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ *       409:
+ *         $ref: '#/components/responses/Conflict'
+ *       500:
+ *         $ref: '#/components/responses/ServerError'
+ */
+bookingRouter.post('/reschedule/:bookingId', protectUser, executeReschedule);
 
 /**
  * @openapi
