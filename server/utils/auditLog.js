@@ -1,11 +1,11 @@
 import AuditLog from '../models/AuditLog.js';
 
-export const recordAudit = async ({ req, action, entityType, entityId, diff }) => {
+export const recordAudit = async ({ req, action, entityType, entityId, diff, actorRole }) => {
     try {
         const { userId } = req.auth();
         await AuditLog.create({
             actorId: userId,
-            actorRole: req.adminContext.role,
+            actorRole: actorRole || req.adminContext.role,
             action,
             entityType,
             entityId: entityId.toString(),

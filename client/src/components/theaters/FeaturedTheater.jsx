@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
-import { MapPinIcon, StarIcon, TicketIcon, Volume2Icon, MonitorPlayIcon, PopcornIcon, CarIcon, SofaIcon } from "lucide-react";
+import { MapPinIcon, StarIcon, TicketIcon, InfoIcon, Volume2Icon, MonitorPlayIcon, PopcornIcon, CarIcon, SofaIcon } from "lucide-react";
 import TheaterArt from "../cinematic/TheaterArt";
 import { getTheaterPresentation } from "../../lib/theaterPresentation";
 import { deriveOpenStatus } from "../../lib/theaterOpenStatus";
@@ -35,6 +35,10 @@ const FeaturedTheater = ({ theater }) => {
   const handleBookNow = () => {
     setSelectedTheater(theater);
     navigate("/movies");
+  };
+
+  const handleViewDetails = () => {
+    navigate(`/theaters/${theater._id}`);
   };
 
   return (
@@ -95,14 +99,24 @@ const FeaturedTheater = ({ theater }) => {
             })}
           </div>
 
-          <motion.button
-            whileHover={{ scale: 1.03, y: -2 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={handleBookNow}
-            className="btn-glow self-start flex items-center gap-2 px-8 py-3.5 rounded-full text-sm font-medium cursor-pointer border border-white/10"
-          >
-            <TicketIcon className="w-4 h-4" /> Book Now
-          </motion.button>
+          <div className="flex items-center gap-3">
+            <motion.button
+              whileHover={{ scale: 1.03, y: -2 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={handleBookNow}
+              className="btn-glow self-start flex items-center gap-2 px-8 py-3.5 rounded-full text-sm font-medium cursor-pointer border border-white/10"
+            >
+              <TicketIcon className="w-4 h-4" /> Book Now
+            </motion.button>
+            <motion.button
+              whileHover={{ scale: 1.03, y: -2 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={handleViewDetails}
+              className="self-start flex items-center gap-2 px-6 py-3.5 rounded-full text-sm font-medium cursor-pointer border border-white/10 bg-white/[0.05] hover:bg-white/[0.1] transition-colors"
+            >
+              <InfoIcon className="w-4 h-4" /> View Details
+            </motion.button>
+          </div>
         </div>
       </div>
     </motion.div>

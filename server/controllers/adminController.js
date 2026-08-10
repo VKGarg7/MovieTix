@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Booking from '../models/Booking.js';
 import Show from '../models/Show.js';
 import User from '../models/User.js';
+import SeatAuction from '../models/SeatAuction.js';
 import AuditLog, { AUDIT_ENTITY_TYPES } from '../models/AuditLog.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import AppError from '../utils/AppError.js';
@@ -121,7 +122,7 @@ const parseDateRange = (query) => {
     return { from, to };
 };
 
-const resolveAnalyticsTheaterId = (adminContext, query) => {
+export const resolveAnalyticsTheaterId = (adminContext, query) => {
     const { role, theaterId } = adminContext;
     if (role === 'theaterAdmin') return theaterId;
     if (query.theaterId && mongoose.Types.ObjectId.isValid(query.theaterId)) return query.theaterId;
@@ -272,6 +273,38 @@ export const getDashboardAnalytics = asyncHandler(async (req, res) => {
         ]),
     ]);
 
+    const seatAuctionRevenue = await SeatAuction.aggregate([
+        {
+            $match: {
+                status: 'closed',
+                charityId: { $ne: null },
+                winningBookingId: { $ne: null },
+                updatedAt: { $gte: from, $lte: to },
+                ...(showIds ? { show: { $in: showIds.map(id => new mongoose.Types.ObjectId(id)) } } : {}),
+            },
+        },
+        { $lookup: { from: 'bookings', localField: 'winningBookingId', foreignField: '_id', as: 'bookingDoc' } },
+        { $unwind: '$bookingDoc' },
+        { $match: { 'bookingDoc.isPaid': true } },
+        { $lookup: { from: 'communityhosts', localField: 'charityId', foreignField: '_id', as: 'charityDoc' } },
+        { $unwind: '$charityDoc' },
+        {
+            $project: {
+                _id: 0,
+                auctionId: '$_id',
+                showId: '$show',
+                seatId: 1,
+                charityId: 1,
+                charityName: '$charityDoc.organizationName',
+                charitySplitPercent: 1,
+                winningBidAmount: '$bookingDoc.amount',
+                charityShare: { $round: [{ $multiply: ['$bookingDoc.amount', { $divide: ['$charitySplitPercent', 100] }] }, 2] },
+                theaterShare: { $round: [{ $multiply: ['$bookingDoc.amount', { $divide: [{ $subtract: [100, '$charitySplitPercent'] }, 100] }] }, 2] },
+            },
+        },
+        { $sort: { winningBidAmount: -1 } },
+    ]);
+
     const showMatch = {
         showDateTime: { $gte: from, $lte: to },
         isCancelled: { $ne: true },
@@ -339,6 +372,7 @@ export const getDashboardAnalytics = asyncHandler(async (req, res) => {
             genreDistribution,
             occupancyByShow,
             communityRevenue,
+            seatAuctionRevenue,
         },
     });
 });

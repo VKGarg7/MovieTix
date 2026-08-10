@@ -18,12 +18,15 @@ const ZOOM_LEVELS = [0.8, 1, 1.2, 1.4];
 const currency = import.meta.env.VITE_CURRENCY;
 
 const SeatStep = () => {
-  const { axios } = useAppContext();
+  const { axios, getToken, user } = useAppContext();
   const { state, patch, next, back } = useBookingFlow();
   const [bestSeatCount, setBestSeatCount] = useState(2);
   const [zoomIndex, setZoomIndex] = useState(1);
   const [hoveredSeat, setHoveredSeat] = useState(null);
   const [justAutoSelected, setJustAutoSelected] = useState(false);
+  const [auction, setAuction] = useState(null);
+  const [bidInput, setBidInput] = useState('');
+  const [bidLoading, setBidLoading] = useState(false);
 
   useEffect(() => {
     const load = async () => {
@@ -42,12 +45,54 @@ const SeatStep = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.time]);
 
+  useEffect(() => {
+    const loadAuction = async () => {
+      try {
+        const { data } = await axios.get(`/api/auction/show/${state.time.showId}`);
+        if (data.success) setAuction(data.auction);
+      } catch (error) {
+        console.log(error);
+      }
+    };
+    if (state.time) loadAuction();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.time]);
+
+  const placeBid = async () => {
+    if (!user) return toast.error("Please login to place a bid");
+    const amount = parseFloat(bidInput);
+    if (!Number.isFinite(amount) || amount <= 0) return toast.error("Enter a valid bid amount");
+    if (auction?.highestBid && amount <= auction.highestBid) {
+      return toast.error(`Bid must exceed the current highest bid of ${currency}${auction.highestBid}`);
+    }
+
+    setBidLoading(true);
+    try {
+      const { data } = await axios.post(
+        `/api/auction/${auction._id}/bid`,
+        { amount },
+        { headers: { Authorization: `Bearer ${await getToken()}` } }
+      );
+      if (data.success) {
+        setAuction((prev) => ({ ...prev, highestBid: data.highestBid, bidCount: (prev?.bidCount || 0) + 1 }));
+        setBidInput('');
+        toast.success("Bid placed!");
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Failed to place bid");
+    }
+    setBidLoading(false);
+  };
+
   const handleSeatClick = (seatId) => {
     if (!state.selectedSeats.includes(seatId) && state.selectedSeats.length >= MAX_SEATS_PER_BOOKING) {
       return toast(`You can only select ${MAX_SEATS_PER_BOOKING} seats`);
     }
     if (state.occupiedSeats.includes(seatId)) {
       return toast("This seat is already occupied");
+    }
+    if (auction && seatId === auction.seatId) {
+      return toast("This seat is up for silent auction — place a bid below instead");
     }
     setJustAutoSelected(false);
     patch({
@@ -147,7 +192,8 @@ const SeatStep = () => {
             onSeatClick={handleSeatClick}
             seatState={(seatId) => ({
               selected: state.selectedSeats.includes(seatId),
-              disabled: state.occupiedSeats.includes(seatId),
+              disabled: state.occupiedSeats.includes(seatId) || seatId === auction?.seatId,
+              extraClass: seatId === auction?.seatId ? "ring-2 ring-amber-400 animate-pulse" : undefined,
             })}
             onSeatPreview={(seatId) => setHoveredSeat(seatId)}
           />
@@ -168,7 +214,36 @@ const SeatStep = () => {
         </AnimatePresence>
       </div>
 
-      {/* live summary */}
+      {auction && (
+        <div className="mt-6 w-full max-w-sm self-center glass-panel px-4 py-4 border border-amber-400/40">
+          <p className="text-sm font-semibold text-amber-400">Silent Auction — Seat {auction.seatId}</p>
+          <p className="text-xs text-gray-400 mt-1">
+            Closes {new Date(auction.closesAt).toLocaleString()}
+          </p>
+          <p className="text-sm mt-2">
+            Current highest bid: <span className="font-medium">{auction.highestBid ? `${currency}${auction.highestBid}` : "No bids yet"}</span>
+            <span className="text-gray-400 text-xs ml-1">({auction.bidCount} bid{auction.bidCount === 1 ? "" : "s"})</span>
+          </p>
+          <div className="flex gap-2 mt-3">
+            <input
+              type="number"
+              min="1"
+              placeholder="Your bid amount"
+              value={bidInput}
+              onChange={(e) => setBidInput(e.target.value)}
+              className="flex-1 glass-input"
+            />
+            <button
+              onClick={placeBid}
+              disabled={bidLoading}
+              className="px-5 py-2.5 text-sm bg-amber-500 hover:bg-amber-400 text-black font-medium transition-colors rounded-full cursor-pointer disabled:opacity-50"
+            >
+              {bidLoading ? "..." : "Bid"}
+            </button>
+          </div>
+        </div>
+      )}
+
       <AnimatePresence>
         {state.selectedSeats.length > 0 && (
           <motion.div

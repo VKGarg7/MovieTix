@@ -5,6 +5,7 @@ import { useAppContext } from "../../context/useAppContext";
 import { useBookingFlow } from "../../context/BookingFlowContext";
 import StepHeader from "../../components/cinematic/StepHeader";
 import timeFormat from "../../lib/timeFormat";
+import { resolvePosterUrl } from "../../lib/posterUrl";
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
 
@@ -62,7 +63,7 @@ const MovieStep = () => {
   const filteredShows = useMemo(() => {
     const now = new Date();
     return shows.filter((movie) => {
-      if (query && !movie.title.toLowerCase().includes(query.toLowerCase())) return false;
+      if (query && !movie.title?.toLowerCase().includes(query.toLowerCase())) return false;
       if (genreFilter !== "all" && !movie.genres?.some((g) => g.name === genreFilter)) return false;
       if (languageFilter !== "all" && movie.original_language !== languageFilter) return false;
       if (ratingFilter !== "all" && (movie.vote_average || 0) < Number(ratingFilter)) return false;
@@ -187,7 +188,7 @@ const MovieStep = () => {
                 >
                   <div className="relative h-56 w-full overflow-hidden bg-white/[0.02]">
                     <motion.div className="w-full h-full" whileHover={{ scale: 1.08 }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}>
-                      <PosterImage src={movie.poster_path ? image_base_url + movie.poster_path : null} alt={movie.title} />
+                      <PosterImage src={resolvePosterUrl(movie.poster_path, image_base_url)} alt={movie.title} />
                     </motion.div>
                     <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/10 to-transparent" />
                     {movie.vote_average != null && (

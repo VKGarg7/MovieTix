@@ -16,7 +16,10 @@ const BookingSummary = ({
   total,
   onCheckout,
   disabled,
+  walletBalance,
 }) => {
+  const isWalletPayment = walletBalance !== undefined;
+  const insufficientWallet = isWalletPayment && walletBalance < total;
   if (selectedSeats.length === 0 || !selectedTime) return null;
 
   return (
@@ -98,14 +101,20 @@ const BookingSummary = ({
         </div>
       </div>
 
+      {isWalletPayment && insufficientWallet && (
+        <p className="text-xs text-red-400 mt-3 text-center">
+          Insufficient wallet balance ({currency}{walletBalance} available)
+        </p>
+      )}
+
       <motion.button
         whileHover={{ scale: 1.03, y: -2 }}
         whileTap={{ scale: 0.97 }}
         onClick={onCheckout}
-        disabled={disabled}
+        disabled={disabled || insufficientWallet}
         className="btn-glow w-full mt-5 flex items-center justify-center gap-2 py-3.5 text-sm rounded-full font-medium cursor-pointer border border-white/10 disabled:opacity-40 disabled:pointer-events-none"
       >
-        Proceed to Checkout
+        {isWalletPayment ? `Pay from Wallet (${currency}${walletBalance} left)` : "Proceed to Checkout"}
         <ArrowRightIcon strokeWidth={2.5} className="w-4 h-4" />
       </motion.button>
     </motion.div>

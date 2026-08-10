@@ -43,7 +43,7 @@ const ShowRow = ({ show, i, now, currency, imageBaseUrl, selected, onToggleSelec
         selected ? "border-primary/40 bg-primary/[0.04]" : "border-white/10 bg-white/[0.02] hover:border-white/20"
       }`}
     >
-      <motion.div whileHover={{ y: -2 }} transition={{ duration: 0.2 }} className="flex items-center gap-3 p-3">
+      <motion.div whileHover={{ y: -2 }} transition={{ duration: 0.2 }} className="flex items-center gap-3 p-3 flex-wrap">
         <input
           type="checkbox"
           checked={selected}
@@ -122,7 +122,7 @@ const ShowRow = ({ show, i, now, currency, imageBaseUrl, selected, onToggleSelec
           </span>
         </div>
 
-        <div className="flex items-center gap-1 ml-auto opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <div className="flex items-center gap-1 ml-auto shrink-0">
           <ActionIconButton icon={EyeIcon} label="View" onClick={() => setExpanded((v) => !v)} />
           <ActionIconButton icon={PencilIcon} label="Edit" onClick={() => onEdit(show)} disabled={show.isCancelled} />
           <ActionIconButton icon={CopyIcon} label="Duplicate" onClick={() => onDuplicate(show)} />

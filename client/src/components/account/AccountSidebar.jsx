@@ -9,6 +9,7 @@ import {
   StampIcon,
   ShieldIcon,
   LogOutIcon,
+  UsersIcon,
 } from "lucide-react";
 
 const TABS = [
@@ -17,6 +18,7 @@ const TABS = [
   { key: "wishlist", label: "Wishlist", icon: HeartIcon },
   { key: "rewards", label: "Rewards", icon: GiftIcon },
   { key: "passport", label: "Passport", icon: StampIcon },
+  { key: "subprofiles", label: "Sub-Profiles", icon: UsersIcon },
   { key: "security", label: "Security", icon: ShieldIcon },
 ];
 

@@ -23,6 +23,8 @@ import { maskMovieForMystery, isMysteryRevealed } from '../utils/mysteryMovie.js
 import Review from '../models/Review.js';
 import { computeDivergenceBadge } from '../utils/divergenceBadge.js';
 import { qualifiesForFlashSeats, FLASH_SEATS_WINDOW_HOURS } from '../utils/flashSeats.js';
+import { loadVerifiedSubProfile } from '../middleware/actingProfile.js';
+import { isMovieAllowedForSubProfile } from '../utils/contentFilter.js';
 
 
 export const getNowPlayingMovies = asyncHandler(async (req, res) => {
@@ -336,6 +338,15 @@ const withDivergenceBadge = (movie, reviewStatsByMovie) => {
     const divergenceBadge = computeDivergenceBadge(movie.vote_average, stats?.averageRating ?? null, stats?.reviewCount ?? 0);
     return divergenceBadge ? { ...movie.toObject(), divergenceBadge } : movie;
 };
+const resolveActingSubProfileForBrowse = async (req) => {
+    const subProfileId = req.headers['x-acting-profile'];
+    if (!subProfileId) return null;
+
+    const { userId } = req.auth?.() || {};
+    if (!userId) return null;
+
+    return loadVerifiedSubProfile(userId, subProfileId);
+};
 
 export const getShows = asyncHandler(async (req, res) => {
     const { theaterId } = req.query;
@@ -343,6 +354,8 @@ export const getShows = asyncHandler(async (req, res) => {
     if (theaterId && !mongoose.Types.ObjectId.isValid(theaterId)) {
         throw new AppError('Invalid theaterId', 400, 'INVALID_INPUT');
     }
+
+    const subProfile = await resolveActingSubProfileForBrowse(req);
 
     const movieOrder = await getOrderedBookableMovieIds(theaterId);
 
@@ -354,6 +367,7 @@ export const getShows = asyncHandler(async (req, res) => {
         .map(({ _id, allMysteryUnrevealed, hasRelaxedScreening }) => {
             const movie = movieById.get(_id.toString());
             if (!movie) return null;
+            if (subProfile && !isMovieAllowedForSubProfile(movie, subProfile)) return null;
             const withBadges = allMysteryUnrevealed ? maskMovieForMystery(movie) : withDivergenceBadge(movie, reviewStatsByMovie);
             const plainMovie = withBadges.toObject ? withBadges.toObject() : withBadges;
             return { ...plainMovie, hasRelaxedScreening: Boolean(hasRelaxedScreening) };
@@ -370,6 +384,14 @@ export const getShow = asyncHandler(async (req, res) => {
 
     if (theaterId && !mongoose.Types.ObjectId.isValid(theaterId)) {
         throw new AppError('Invalid theaterId', 400, 'INVALID_INPUT');
+    }
+
+    const subProfile = await resolveActingSubProfileForBrowse(req);
+    if (subProfile) {
+        const requestedMovie = await Movie.findById(movieId);
+        if (requestedMovie && !isMovieAllowedForSubProfile(requestedMovie, subProfile)) {
+            throw new AppError('This movie is not available for this profile', 403, 'CONTENT_FILTERED');
+        }
     }
 
     const match = { movie: movieId, showDateTime: { $gte: new Date() }, isCancelled: { $ne: true } };
@@ -785,6 +807,18 @@ export const deleteShow = asyncHandler(async (req, res) => {
 
     req.log.info({ showId }, 'Show cancelled');
     res.json({ success: true, message: 'Show cancelled successfully' });
+});
+
+
+export const getMovieById = asyncHandler(async (req, res) => {
+    const { movieId } = req.params;
+
+    const movie = await Movie.findById(movieId);
+    if (!movie) {
+        throw new AppError('Movie not found', 404, 'MOVIE_NOT_FOUND');
+    }
+
+    res.json({ success: true, movie });
 });
 
 

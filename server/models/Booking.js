@@ -32,10 +32,16 @@ const bookingSchema = new mongoose.Schema({
     bingePassCreditAmount: {type: Number, default: 0},
     giftCardCode: {type: String, default: null},
     giftCardAmountUsed: {type: Number, default: 0},
+    bookedAsSubProfile: {type: mongoose.Schema.Types.ObjectId, ref: 'SubProfile', default: null},
     ticketNonce: {type: String, default: () => crypto.randomBytes(9).toString('base64url')},
     leaveNowReminderOptedIn: {type: Boolean, default: false},
     leaveNowReminderScheduledAt: {type: Date, default: null},
     leaveNowReminderSent: {type: Boolean, default: false},
+    weatherRescheduleEligible: {type: Boolean, default: false},
+    weatherRescheduleFlaggedAt: {type: Date, default: null},
+    weatherRescheduleReason: {type: String, default: null},
+    weatherRescheduledFrom: {type: String, ref: 'Show', default: null},
+    weatherRescheduledAt: {type: Date, default: null},
 } , {timestamps: true});
 
 const Booking = mongoose.model('Booking', bookingSchema);

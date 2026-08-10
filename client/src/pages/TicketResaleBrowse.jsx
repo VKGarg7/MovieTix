@@ -6,6 +6,7 @@ import BlurCircle from "../components/BlurCircle";
 import PageHeader from "../components/cinematic/PageHeader";
 import { dateFormat } from "../lib/dateFomat";
 import { useAppContext } from "../context/useAppContext";
+import { resolvePosterUrl } from "../lib/posterUrl";
 
 const TicketResaleBrowse = () => {
   const { axios, getToken, user, image_base_url } = useAppContext();
@@ -63,7 +64,7 @@ const TicketResaleBrowse = () => {
             <div key={listing.transferId} className="glass-panel p-4 flex flex-col">
               {listing.show.poster_path && (
                 <img
-                  src={image_base_url + listing.show.poster_path}
+                  src={resolvePosterUrl(listing.show.poster_path, image_base_url)}
                   alt=""
                   loading="lazy"
                   className="w-full aspect-video object-cover rounded-xl mb-3"

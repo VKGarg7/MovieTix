@@ -1,12 +1,12 @@
 import mongoose from "mongoose";
 
-const ENTITY_TYPES = ['Show', 'Theater', 'Screen', 'Movie'];
+const ENTITY_TYPES = ['Show', 'Theater', 'Screen', 'Movie', 'SeatAuction', 'SubProfile', 'Wallet'];
 const ACTIONS = ['create', 'update', 'delete'];
 
 const auditLogSchema = new mongoose.Schema(
     {
         actorId: { type: String, required: true },
-        actorRole: { type: String, required: true, enum: ['superAdmin', 'theaterAdmin'] },
+        actorRole: { type: String, required: true, enum: ['superAdmin', 'theaterAdmin', 'parent'] },
         action: { type: String, required: true, enum: ACTIONS },
         entityType: { type: String, required: true, enum: ENTITY_TYPES },
         entityId: { type: String, required: true },

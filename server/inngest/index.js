@@ -19,7 +19,7 @@ import { logger } from "../configs/logger.js";
 import { buildBookingIcs } from "../utils/calendarEvent.js";
 import { buildPickupQrPng } from "../utils/qrCode.js";
 import { formatInZone } from "../utils/timezone.js";
-import { SCREEN_WITH_THEATER, resolveTheaterContext } from "../utils/theaterScope.js";
+import { SCREEN_WITH_THEATER, resolveTheaterContext, getScreenIdsForTheater } from "../utils/theaterScope.js";
 import { releaseSeatsAtomic, releaseSeatsAndNotifyWaitlist } from "../utils/seatOperations.js";
 import Waitlist from "../models/Waitlist.js";
 import { offerSeatsToWaitlist, CLAIM_WINDOW_MINUTES } from "../utils/waitlistOffers.js";
@@ -37,6 +37,18 @@ import { buildGoogleWalletSaveUrlForBooking } from "../utils/googleWallet.js";
 import TicketTransfer from "../models/TicketTransfer.js";
 import CommunityScreeningRequest from "../models/CommunityScreeningRequest.js";
 import { estimateTravelMinutes } from "../utils/directionsClient.js";
+import SeatAuction from "../models/SeatAuction.js";
+import { runBookingCheckout } from "../controllers/bookingController.js";
+import { getActiveSevereAdvisories } from "../utils/weatherAdvisory.js";
+import Movie from "../models/Movie.js";
+import Theater from "../models/Theater.js";
+import AnniversarySuggestion from "../models/AnniversarySuggestion.js";
+import {
+  findQualifyingAnniversary,
+  computeOccupancyConfidence,
+  buildRationale,
+  buildMarketingCopy,
+} from "../utils/anniversarySuggestions.js";
 
 export const inngest = new Inngest({ id: "movie-ticket-booking" });
 
@@ -284,6 +296,116 @@ const expireDebateRoom = inngest.createFunction(
       if (!room) return;
 
       logger.info({ roomId, messageCount: room.messages.length }, 'Debate room closed after 24h window');
+    });
+  }
+)
+
+const closeSeatAuction = inngest.createFunction(
+  { id: 'close-seat-auction' },
+  { event: 'app/seat-auction.expire' },
+  async ({ event, step }) => {
+    const { auctionId, closesAt } = event.data;
+    await step.sleepUntil('wait-until-auction-close', new Date(closesAt));
+
+    const outcome = await step.run('pick-winner-and-close', async () => {
+      const auction = await SeatAuction.findOneAndUpdate(
+        { _id: auctionId, status: 'active' },
+        { $set: { status: 'closed' } },
+        { new: true }
+      );
+      if (!auction) return null;
+
+      const show = await Show.findById(auction.show);
+      if (show?.auctionSeat === auction.seatId) {
+        show.auctionSeat = null;
+        await show.save();
+      }
+
+      const allBidderIds = auction.bids.map(bid => bid.userId);
+      const seatId = auction.seatId;
+      const showId = auction.show.toString();
+
+      if (auction.bids.length === 0) {
+        await releaseSeatsAndNotifyWaitlist(auction.show, [seatId]);
+        logger.info({ auctionId }, 'Seat auction closed with zero bids, seat released to normal sale');
+        return { seatId, showId, allBidderIds, winningUserId: null, winningAmount: null };
+      }
+
+      const winningBid = auction.bids.reduce((best, bid) => (bid.amount > best.amount ? bid : best));
+
+      const { booking, session } = await runBookingCheckout({
+        userId: winningBid.userId,
+        showId,
+        selectedSeats: [seatId],
+        skipSeatLock: true,
+        extraBookingFields: { amount: winningBid.amount, originalAmount: winningBid.amount },
+        onSeatRollback: seats => releaseSeatsAndNotifyWaitlist(auction.show, seats),
+        origin: process.env.CLIENT_URL,
+      });
+
+      auction.winningBid = { userId: winningBid.userId, amount: winningBid.amount };
+      auction.winningBookingId = booking._id;
+      await auction.save();
+
+      logger.info({ auctionId, winnerId: winningBid.userId, amount: winningBid.amount, bookingId: booking._id.toString() }, 'Seat auction closed, winning bid converted to booking');
+      return {
+        seatId, showId, allBidderIds,
+        winningUserId: winningBid.userId, winningAmount: winningBid.amount,
+        paymentLink: session?.url || null,
+      };
+    });
+
+    if (!outcome) return;
+
+    if (outcome.winningUserId) {
+      await step.run('notify-winner', async () => {
+        const { winningUserId, winningAmount, seatId, showId, paymentLink } = outcome;
+        const [user, show] = await Promise.all([
+          User.findById(winningUserId),
+          Show.findById(showId).populate('movie'),
+        ]);
+        if (!user) return;
+        const movieTitle = show?.movie?.title || 'the show';
+
+        await sendEmail({
+          to: user.email,
+          subject: `You won the seat auction for "${movieTitle}"!`,
+          body: renderEmail({
+            greetingName: user.name,
+            bodyHtml: `
+              <p>Congratulations, your bid of ${highlight(`$${winningAmount}`)} won the silent auction for seat ${highlight(seatId)}
+                 at ${highlight(`"${movieTitle}"`)}.</p>
+              ${paymentLink ? `<p><a href="${paymentLink}">Complete your payment</a> to confirm your seat.</p>` : '<p>Your seat has been confirmed.</p>'}
+            `,
+            closingLine: 'See you at the show!',
+          }),
+        });
+      });
+    }
+
+    await step.run('notify-losing-bidders', async () => {
+      const { showId, seatId, allBidderIds, winningUserId } = outcome;
+      const losingUserIds = [...new Set(allBidderIds.filter(userId => userId !== winningUserId))];
+      if (losingUserIds.length === 0) return;
+
+      const [users, show] = await Promise.all([
+        User.find({ _id: { $in: losingUserIds } }).select('name email'),
+        Show.findById(showId).populate('movie'),
+      ]);
+      const movieTitle = show?.movie?.title || 'the show';
+
+      await Promise.allSettled(users.map(user => sendEmail({
+        to: user.email,
+        subject: `The seat auction for "${movieTitle}" has closed`,
+        body: renderEmail({
+          greetingName: user.name,
+          bodyHtml: `
+            <p>The silent auction for seat ${highlight(seatId)} at ${highlight(`"${movieTitle}"`)} has closed.</p>
+            <p>Another bidder won this round — you have not been charged.</p>
+          `,
+          closingLine: 'Thanks for bidding, and we hope to see you at the show!',
+        }),
+      })));
     });
   }
 )
@@ -1163,4 +1285,179 @@ const processCinemaPassportStamps = inngest.createFunction(
   }
 )
 
-export const functions = [syncUserCreation, syncUserDeletion, syncUserUpdation, releaseSeatsAndDeleteBooking , sendBookingConfirmationEmail , sendShowReminders , sendNewShowNotification, expireGroupBooking, sendWaitlistOffer, expireShowtimePoll, notifyShowtimePollClosed, expireMatchSession, expireDebateRoom, sendPriceDropAlerts, sendPostCreditsAlerts, scanFlashSeats, processCinemaPassportStamps, sendGiftCardEmail, sendGiftTicketEmail, sendDirectTicketTransferEmail, notifyResaleCompleted, notifyScreeningRequestApproved, notifyScreeningRequestRejected, scheduleLeaveNowReminder];
+const WEATHER_CHECK_CRON = '0 */2 * * *';
+const WEATHER_ADVISORY_WINDOW_HOURS = 48;
+
+const flagWeatherAffectedBookings = inngest.createFunction(
+  { id: 'flag-weather-affected-bookings' },
+  { cron: WEATHER_CHECK_CRON },
+  async ({ step }) => {
+    const now = new Date();
+    const windowEnd = new Date(now.getTime() + WEATHER_ADVISORY_WINDOW_HOURS * 60 * 60 * 1000);
+
+    const { theaterById, bookingIdsByTheater } = await step.run('find-candidate-bookings', async () => {
+      const shows = await Show.find({
+        showDateTime: { $gt: now, $lte: windowEnd },
+        isCancelled: { $ne: true },
+      }).populate(SCREEN_WITH_THEATER);
+
+      const theaterByShowId = new Map();
+      const theaterById = new Map();
+      for (const show of shows) {
+        const theater = show.screen?.theater;
+        if (!theater) continue;
+        theaterByShowId.set(show._id.toString(), theater);
+        theaterById.set(theater._id.toString(), { _id: theater._id.toString(), geolocation: theater.geolocation });
+      }
+
+      const bookings = await Booking.find({
+        show: { $in: [...theaterByShowId.keys()] },
+        isPaid: true,
+        status: 'confirmed',
+      }).select('_id show');
+
+      const bookingIdsByTheater = new Map();
+      for (const booking of bookings) {
+        const theater = theaterByShowId.get(booking.show);
+        if (!theater) continue;
+        const key = theater._id.toString();
+        if (!bookingIdsByTheater.has(key)) bookingIdsByTheater.set(key, []);
+        bookingIdsByTheater.get(key).push(booking._id.toString());
+      }
+
+      return {
+        theaterById: [...theaterById.entries()],
+        bookingIdsByTheater: [...bookingIdsByTheater.entries()],
+      };
+    });
+
+    if (theaterById.length === 0) {
+      return { theatersChecked: 0, flagged: 0, unflagged: 0, message: 'No upcoming paid bookings in the advisory window' };
+    }
+
+    const advisoryResults = await step.run('check-weather-per-theater', async () => {
+      const results = await Promise.allSettled(
+        theaterById.map(async ([theaterId, theater]) => {
+          const advisories = await getActiveSevereAdvisories(theater.geolocation || {});
+          return { theaterId, advisories };
+        })
+      );
+      return results
+        .filter(r => r.status === 'fulfilled')
+        .map(r => r.value);
+    });
+
+    const bookingIdsByTheaterMap = new Map(bookingIdsByTheater);
+    const advisedTheaterIds = new Set();
+    let flagged = 0;
+    let unflagged = 0;
+
+    for (const { theaterId, advisories } of advisoryResults) {
+      const bookingIds = bookingIdsByTheaterMap.get(theaterId) || [];
+      if (bookingIds.length === 0) continue;
+
+      if (advisories.length > 0) {
+        advisedTheaterIds.add(theaterId);
+        const result = await step.run(`flag-bookings-${theaterId}`, async () => Booking.updateMany(
+          { _id: { $in: bookingIds }, weatherRescheduleEligible: false },
+          { $set: {
+            weatherRescheduleEligible: true,
+            weatherRescheduleFlaggedAt: new Date(),
+            weatherRescheduleReason: advisories[0].event,
+          } }
+        ));
+        flagged += result.modifiedCount;
+      }
+    }
+
+    const staleTheaterIds = theaterById
+      .map(([theaterId]) => theaterId)
+      .filter(theaterId => !advisedTheaterIds.has(theaterId));
+    const staleBookingIds = staleTheaterIds.flatMap(theaterId => bookingIdsByTheaterMap.get(theaterId) || []);
+
+    if (staleBookingIds.length > 0) {
+      const result = await step.run('unflag-cleared-bookings', async () => Booking.updateMany(
+        { _id: { $in: staleBookingIds }, weatherRescheduleEligible: true },
+        { $set: { weatherRescheduleEligible: false, weatherRescheduleReason: null } }
+      ));
+      unflagged = result.modifiedCount;
+    }
+
+    logger.info({ theatersChecked: theaterById.length, flagged, unflagged }, 'Weather advisory check complete');
+    return { theatersChecked: theaterById.length, flagged, unflagged };
+  }
+);
+
+const ANNIVERSARY_SUGGESTIONS_CRON = '0 3 * * *';
+const ANNIVERSARY_QUARTER_DAYS = 90;
+const ANNIVERSARY_MAX_LOOKBACK_YEARS = 25;
+
+const generateAnniversarySuggestions = inngest.createFunction(
+  { id: 'generate-anniversary-suggestions' },
+  { cron: ANNIVERSARY_SUGGESTIONS_CRON },
+  async ({ step }) => {
+    const now = new Date();
+
+    const qualifyingMovies = await step.run('find-qualifying-movies', async () => {
+      const lo = new Date(now.getTime() - ANNIVERSARY_MAX_LOOKBACK_YEARS * 365 * 24 * 60 * 60 * 1000 - ANNIVERSARY_QUARTER_DAYS * 24 * 60 * 60 * 1000);
+      const hi = new Date(now.getTime() - 5 * 365 * 24 * 60 * 60 * 1000 + ANNIVERSARY_QUARTER_DAYS * 24 * 60 * 60 * 1000);
+      const loStr = lo.toISOString().split('T')[0];
+      const hiStr = hi.toISOString().split('T')[0];
+
+      const candidates = await Movie.find({ release_date: { $gte: loStr, $lte: hiStr } });
+
+      const qualifying = [];
+      for (const movie of candidates) {
+        const match = findQualifyingAnniversary(movie.release_date, now, ANNIVERSARY_QUARTER_DAYS);
+        if (match) qualifying.push({ movie, ...match });
+      }
+      return qualifying;
+    });
+
+    if (qualifyingMovies.length === 0) {
+      return { theatersScanned: 0, created: 0 };
+    }
+
+    const created = await step.run('create-suggestions', async () => {
+      const theaters = await Theater.find({ isActive: true });
+      let createdCount = 0;
+
+      for (const theater of theaters) {
+        const theaterScreenIds = await getScreenIdsForTheater(theater._id);
+
+        for (const { movie, anniversaryYear, anniversaryDate } of qualifyingMovies) {
+          const { confidence, avgOccupancyPct, sampleSize } = await computeOccupancyConfidence({
+            movieId: movie._id,
+            theaterScreenIds,
+          });
+
+          const rationale = buildRationale({ sampleSize, avgOccupancyPct, voteAverage: movie.vote_average });
+          const marketingCopy = buildMarketingCopy({ title: movie.title, anniversaryYear, tagline: movie.tagline });
+
+          try {
+            await AnniversarySuggestion.create({
+              movieId: movie._id,
+              theaterId: theater._id,
+              anniversaryYear,
+              anniversaryDate,
+              confidence,
+              rationale,
+              marketingCopy,
+              occupancySampleSize: sampleSize,
+            });
+            createdCount += 1;
+          } catch (error) {
+            if (error.code !== 11000) throw error;
+          }
+        }
+      }
+
+      return createdCount;
+    });
+
+    logger.info({ moviesChecked: qualifyingMovies.length, created }, 'Anniversary suggestions scan complete');
+    return { moviesChecked: qualifyingMovies.length, created };
+  }
+);
+
+export const functions = [syncUserCreation, syncUserDeletion, syncUserUpdation, releaseSeatsAndDeleteBooking , sendBookingConfirmationEmail , sendShowReminders , sendNewShowNotification, expireGroupBooking, sendWaitlistOffer, expireShowtimePoll, notifyShowtimePollClosed, expireMatchSession, expireDebateRoom, sendPriceDropAlerts, sendPostCreditsAlerts, scanFlashSeats, processCinemaPassportStamps, sendGiftCardEmail, sendGiftTicketEmail, sendDirectTicketTransferEmail, notifyResaleCompleted, notifyScreeningRequestApproved, notifyScreeningRequestRejected, scheduleLeaveNowReminder, closeSeatAuction, flagWeatherAffectedBookings, generateAnniversarySuggestions];
