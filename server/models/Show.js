@@ -15,6 +15,8 @@ const showSchema = new mongoose.Schema(
         communityHostId: {type: mongoose.Schema.Types.ObjectId, ref: 'CommunityHost', default: null},
         revenueSplitPercent: {type: Number, min: 0, max: 100, default: null},
 
+        auctionSeat: {type: String, default: null},
+
         isLiveEvent: {type: Boolean, default: false},
         liveEventId: {type: mongoose.Schema.Types.ObjectId, default: null},
         simulcastStartTime: {type: Date, default: null},

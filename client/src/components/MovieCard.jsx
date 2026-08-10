@@ -5,6 +5,7 @@ import { useMotionValue, motion, useSpring, useTransform, AnimatePresence } from
 import toast from "react-hot-toast";
 import timeFormat from "../lib/timeFormat";
 import { useAppContext } from "../context/useAppContext";
+import { resolvePosterUrl } from "../lib/posterUrl";
 import CircularRating from "./cinematic/CircularRating";
 import TrailerModal from "./cinematic/TrailerModal";
 import { dummyTrailers } from "../assets/assets";
@@ -198,7 +199,7 @@ const MovieCard = ({ movie }) => {
             </div>
           ) : (
             <motion.img
-              src={image_base_url + movie.backdrop_path}
+              src={resolvePosterUrl(movie.backdrop_path, image_base_url)}
               alt=""
               loading="lazy"
               decoding="async"

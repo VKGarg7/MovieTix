@@ -8,6 +8,7 @@ import Loading from "../components/Loading";
 import { useAppContext } from "../context/useAppContext";
 import usePolling from "../hooks/usePolling";
 import { dateFormat } from "../lib/dateFomat";
+import { resolvePosterUrl } from "../lib/posterUrl";
 
 const POLL_INTERVAL_MS = 30000;
 
@@ -68,7 +69,7 @@ const FlashSeats = () => {
               >
                 {show.movie.poster_path && (
                   <img
-                    src={image_base_url + show.movie.poster_path}
+                    src={resolvePosterUrl(show.movie.poster_path, image_base_url)}
                     alt=""
                     className="w-16 h-24 rounded-lg object-cover shrink-0"
                   />

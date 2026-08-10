@@ -6,6 +6,7 @@ import { XIcon, HeartIcon } from "lucide-react";
 import Loading from "../components/Loading";
 import BlurCircle from "../components/BlurCircle";
 import { useAppContext } from "../context/useAppContext";
+import { resolvePosterUrl } from "../lib/posterUrl";
 
 const NAME_STORAGE_PREFIX = "movie-match-name-";
 
@@ -136,7 +137,7 @@ const MatchSessionSwipe = () => {
                 className="absolute inset-0 rounded-xl overflow-hidden border border-primary/20 bg-primary/5 flex flex-col"
               >
                 <img
-                  src={image_base_url + currentMovie.poster_path}
+                  src={resolvePosterUrl(currentMovie.poster_path, image_base_url)}
                   alt={currentMovie.title}
                   className="w-full h-full object-cover"
                 />

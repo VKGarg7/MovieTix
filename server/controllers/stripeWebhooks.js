@@ -8,6 +8,7 @@ import { awardPoints } from '../utils/loyaltyPoints.js';
 import { grantReferralRewardIfEligible } from '../utils/referrals.js';
 import { updateClaimsForSeats } from '../utils/groupBookingClaims.js';
 import { createGiftCardWithUniqueCode } from '../utils/giftCardPricing.js';
+import SubProfile from '../models/SubProfile.js';
 
 const BINGE_PASS_CREDITS_PER_CYCLE = 4;
 
@@ -110,6 +111,21 @@ export const stripeWebhooks = async (request , response) => {
                     const { giftCardId } = session.metadata;
                     await inngest.send({ name: 'app/gift-card.purchased', data: { giftCardId } });
                     log.info({ giftCardId }, 'Gift card paid, dispatched for delivery');
+                    break;
+                }
+
+                if (session.metadata?.mode === 'wallet_topup') {
+                    const { subProfileId, amount } = session.metadata;
+                    const subProfile = await SubProfile.findByIdAndUpdate(
+                        subProfileId,
+                        { $inc: { walletBalance: Number(amount) } },
+                        { new: true }
+                    );
+                    if (!subProfile) {
+                        log.error({ subProfileId }, 'Wallet top-up paid but sub-profile no longer exists');
+                        break;
+                    }
+                    log.info({ subProfileId, amount }, 'Wallet top-up paid, balance credited');
                     break;
                 }
 

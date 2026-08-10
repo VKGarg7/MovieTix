@@ -40,6 +40,9 @@ const ListShows = () => {
   const [editingShow, setEditingShow] = useState(null);
   const [editDateTime, setEditDateTime] = useState('');
   const [editPrice, setEditPrice] = useState('');
+  const [auctionSeatId, setAuctionSeatId] = useState('');
+  const [auctionClosesAt, setAuctionClosesAt] = useState('');
+  const [auctionSaving, setAuctionSaving] = useState(false);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30000);
@@ -123,7 +126,31 @@ const ListShows = () => {
     setEditDateTime(new Date(show.showDateTime).toISOString().slice(0, 16));
     setEditPrice(show.showPrice);
   };
-  const cancelEdit = () => { setEditingShow(null); setEditDateTime(''); setEditPrice(''); };
+  const cancelEdit = () => { setEditingShow(null); setEditDateTime(''); setEditPrice(''); setAuctionSeatId(''); setAuctionClosesAt(''); };
+
+  const openAuction = async () => {
+    if (!editingShow) return;
+    setAuctionSaving(true);
+    try {
+      const { data } = await axios.post(
+        `/api/auction/show/${editingShow._id}`,
+        { seatId: auctionSeatId, closesAt: new Date(auctionClosesAt).toISOString() },
+        { headers: { Authorization: `Bearer ${await getToken()}` } }
+      );
+      if (data.success) {
+        toast.success('Seat auction opened');
+        setAuctionSeatId('');
+        setAuctionClosesAt('');
+        cancelEdit();
+        getAllShows(page, true);
+      } else {
+        toast.error(data.message || 'Failed to open auction');
+      }
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Failed to open auction');
+    }
+    setAuctionSaving(false);
+  };
 
   const saveEdit = async () => {
     if (!editingShow) return;
@@ -321,6 +348,12 @@ const ListShows = () => {
         onSave={saveEdit}
         onClose={cancelEdit}
         saving={savingId === editingShow?._id}
+        auctionSeatId={auctionSeatId}
+        setAuctionSeatId={setAuctionSeatId}
+        auctionClosesAt={auctionClosesAt}
+        setAuctionClosesAt={setAuctionClosesAt}
+        onOpenAuction={openAuction}
+        auctionSaving={auctionSaving}
       />
     </div>
   );

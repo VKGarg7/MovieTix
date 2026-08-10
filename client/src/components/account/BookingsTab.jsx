@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { CalendarDaysIcon, ArmchairIcon, DownloadIcon, QrCodeIcon, ArrowRightIcon, TicketIcon, XIcon, WalletIcon } from "lucide-react";
 import { dateFormat } from "../../lib/dateFomat";
 import { useAppContext } from "../../context/useAppContext";
+import { resolvePosterUrl } from "../../lib/posterUrl";
 import toast from "react-hot-toast";
 
 const BookingsTab = ({ bookings, loading }) => {
@@ -101,7 +102,7 @@ const BookingsTab = ({ bookings, loading }) => {
           <p className="section-eyebrow mb-3 relative">Upcoming Booking</p>
           <div className="relative flex flex-col sm:flex-row gap-4">
             <img
-              src={image_base_url + upcoming.show.movie.poster_path}
+              src={resolvePosterUrl(upcoming.show.movie.poster_path, image_base_url)}
               alt=""
               loading="lazy"
               decoding="async"
@@ -175,7 +176,7 @@ const BookingsTab = ({ bookings, loading }) => {
               >
                 {item.show?.movie ? (
                   <img
-                    src={image_base_url + item.show.movie.poster_path}
+                    src={resolvePosterUrl(item.show.movie.poster_path, image_base_url)}
                     alt=""
                     loading="lazy"
                     decoding="async"
