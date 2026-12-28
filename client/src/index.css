@@ -26,12 +26,6 @@
     box-sizing: border-box;
 }
 
-@media (pointer: fine){
-  html.custom-cursor-active, html.custom-cursor-active *{
-    cursor: none !important;
-  }
-}
-
 html{
   scroll-behavior: smooth;
 }

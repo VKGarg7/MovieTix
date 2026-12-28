@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { playSeatSelect } from "../../lib/soundEngine";
 import { SEAT_LIGHTING } from "../../lib/seatLighting";
 
-const Seat = ({ seatId, seatType, selected, disabled, Icon, isAccessible, onClick, onFocus, onMouseEnter, buttonRef, tabIndex, ariaLabel, ariaSelected, onKeyDown, extraClass }) => {
+const Seat = ({ seatId, displayLabel = seatId, seatType, selected, disabled, Icon, isAccessible, onClick, onFocus, onMouseEnter, buttonRef, tabIndex, ariaLabel, ariaSelected, onKeyDown, extraClass, seatSize = 32 }) => {
   const [ripples, setRipples] = useState([]);
   const lighting = SEAT_LIGHTING[seatType] || SEAT_LIGHTING.regular;
 
@@ -35,27 +35,34 @@ const Seat = ({ seatId, seatType, selected, disabled, Icon, isAccessible, onClic
       whileTap={!disabled ? { scale: 0.9 } : {}}
       animate={selected ? { y: -3 } : { y: 0 }}
       transition={{ type: "spring", stiffness: 380, damping: 20 }}
-      className={`relative h-8 w-8 shrink-0 rounded-lg border flex items-center justify-center text-[10px] overflow-hidden
+      className={`relative h-full w-full min-w-3 rounded-t-xl rounded-b-md border flex items-center justify-center text-[9px] overflow-hidden
         cursor-pointer disabled:cursor-not-allowed
         ${disabled ? "opacity-30 grayscale border-white/10 bg-white/[0.02]" : lighting.border}
         ${selected ? "text-white bg-primary" : "bg-white/[0.04] text-gray-300"}
+        before:absolute before:inset-x-1 before:top-1 before:h-1 before:rounded-full before:bg-white/15
+        after:absolute after:inset-x-0.5 after:bottom-0 after:h-1 after:rounded-b-md after:bg-white/10
         ${extraClass || ""}
         focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`}
       style={
-        !disabled
-          ? {
+        {
+          height: `${seatSize}px`,
+          minHeight: `${Math.min(seatSize, 12)}px`,
+          maxWidth: `${seatSize}px`,
+          ...(disabled
+            ? {}
+            : {
               boxShadow: selected
                 ? `0 0 18px 2px ${lighting.selectedGlow}, inset 0 1px 0 rgba(255,255,255,0.15)`
                 : `0 0 8px -2px ${lighting.glow}`,
-            }
-          : undefined
+            }),
+        }
       }
     >
-      {seatId}
+      <span className="relative z-[1] mt-0.5">{displayLabel}</span>
       {Icon && (
         <Icon
           aria-hidden="true"
-          className={`absolute -top-1.5 -right-1.5 w-3 h-3 bg-[#0B0B10] rounded-full p-0.5 box-content border border-white/10 ${isAccessible ? "text-sky-300" : ""}`}
+          className={`absolute top-0.5 right-0.5 z-[1] w-2.5 h-2.5 rounded-full bg-[#0B0B10]/80 p-0.5 ${isAccessible ? "text-sky-300" : ""}`}
         />
       )}
 

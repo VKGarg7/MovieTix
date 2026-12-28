@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { MotionConfig } from 'framer-motion'
 import { initScrollStore } from './lib/scrollStore'
 import Universe from './components/cinematic/universe/Universe'
-import CustomCursor from './components/cinematic/CustomCursor'
 import PageTransition from './components/cinematic/PageTransition'
 import Navbar from './components/Navbar'
 import CityTheaterModal from './components/CityTheaterModal'
@@ -71,7 +70,6 @@ const App = () => {
   return (
     <MotionConfig reducedMotion="user">
       <Universe />
-      <CustomCursor />
       <Toaster />
       {!isAdminRoute && !selectedTheater && (
         <CityTheaterModal onClose={() => {}} dismissible={false} />
