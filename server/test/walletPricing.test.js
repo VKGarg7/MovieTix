@@ -40,6 +40,29 @@ describe('debitWalletAtomic', () => {
         await expect(debitWalletAtomic(subProfile._id, 15)).rejects.toMatchObject({ code: 'WALLET_INSUFFICIENT' });
     });
 
+    it('enforces the current monthly cap and resets spend in a new UTC month', async () => {
+        const currentMonth = new Date().toISOString().slice(0, 7);
+        const subProfile = await SubProfile.create({
+            parentUserId: 'p1', name: 'Kid', walletBalance: 50,
+            monthlySpendLimit: 20, monthlySpendAmount: 15,
+            monthlySpendPeriod: currentMonth,
+        });
+
+        await expect(debitWalletAtomic(subProfile._id, 6))
+            .rejects.toMatchObject({ code: 'WALLET_ALLOWANCE_EXCEEDED' });
+
+        const previousMonth = new Date();
+        previousMonth.setUTCMonth(previousMonth.getUTCMonth() - 1);
+        await SubProfile.updateOne(
+            { _id: subProfile._id },
+            { $set: { monthlySpendPeriod: previousMonth.toISOString().slice(0, 7), monthlySpendAmount: 19 } }
+        );
+
+        const updated = await debitWalletAtomic(subProfile._id, 6);
+        expect(updated.monthlySpendAmount).toBe(6);
+        expect(updated.monthlySpendPeriod).toBe(currentMonth);
+    });
+
     it('only allows one of two concurrent debits to succeed when balance covers only one', async () => {
         const subProfile = await SubProfile.create({ parentUserId: 'p1', name: 'Kid', walletBalance: 20 });
 

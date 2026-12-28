@@ -1,9 +1,83 @@
 import express from 'express';
-import { submitCaption, voteCaption, listCaptionsForMovie } from '../controllers/captionController.js';
+import { submitCaption, submitCaptionTrack, voteCaption, listCaptionsForMovie, getCaptionCues } from '../controllers/captionController.js';
 import { protectUser } from '../middleware/auth.js';
 import { publicApiLimiter } from '../middleware/rateLimit.js';
+import { MAX_CAPTION_BYTES } from '../utils/captionTrack.js';
 
 const captionRouter = express.Router();
+
+/**
+ * @openapi
+ * /captions/upload:
+ *   post:
+ *     summary: Upload a community SRT or WebVTT caption track
+ *     tags: [Caption]
+ *     security:
+ *       - bearerAuth: []
+ *     description: >
+ *       Auth: signed-in user with a paid booking for a past show of this movie.
+ *       Upload the caption file as text/plain, at most 512 KiB. Only the
+ *       highest-voted submission per language is available for trailer playback.
+ *     parameters:
+ *       - in: query
+ *         name: movieId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: query
+ *         name: language
+ *         required: true
+ *         schema: { type: string, example: "Spanish" }
+ *       - in: query
+ *         name: format
+ *         required: true
+ *         schema: { type: string, enum: [srt, vtt] }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         text/plain:
+ *           schema: { type: string, example: "1\\n00:00:01,000 --> 00:00:02,000\\nHello" }
+ *     responses:
+ *       200:
+ *         description: Caption track submitted
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       403:
+ *         $ref: '#/components/responses/Forbidden'
+ *       409:
+ *         $ref: '#/components/responses/Conflict'
+ *       500:
+ *         $ref: '#/components/responses/ServerError'
+ */
+captionRouter.post(
+    '/upload',
+    protectUser,
+    publicApiLimiter,
+    express.text({ type: 'text/plain', limit: `${MAX_CAPTION_BYTES}b` }),
+    submitCaptionTrack
+);
+
+/**
+ * @openapi
+ * /captions/{submissionId}/cues:
+ *   get:
+ *     summary: Get timed cues for the community-default caption track
+ *     tags: [Caption]
+ *     parameters:
+ *       - in: path
+ *         name: submissionId
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Parsed caption cues
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ *       500:
+ *         $ref: '#/components/responses/ServerError'
+ */
+captionRouter.get('/:submissionId/cues', publicApiLimiter, getCaptionCues);
 
 /**
  * @openapi

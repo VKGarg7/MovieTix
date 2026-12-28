@@ -2,6 +2,8 @@ import CaptionSubmission from '../models/CaptionSubmission.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import AppError from '../utils/AppError.js';
 import { userHasWatchedMovie } from './reviewController.js';
+import { parseCaptionTrack } from '../utils/captionTrack.js';
+import mongoose from 'mongoose';
 
 export const submitCaption = asyncHandler(async (req, res) => {
     const { userId } = req.auth();
@@ -42,6 +44,94 @@ export const submitCaption = asyncHandler(async (req, res) => {
 
     req.log.info({ movieId, language: submission.language, userId }, 'Caption submitted');
     res.json({ success: true, submission });
+});
+
+export const submitCaptionTrack = asyncHandler(async (req, res) => {
+    const { userId } = req.auth();
+    const { movieId, language, format } = req.query;
+    const captionContent = req.body;
+
+    if (!movieId || typeof movieId !== 'string') {
+        throw new AppError('movieId is required', 400, 'INVALID_INPUT');
+    }
+    if (!language || typeof language !== 'string' || !language.trim()) {
+        throw new AppError('language is required', 400, 'INVALID_INPUT');
+    }
+    if (typeof captionContent !== 'string') {
+        throw new AppError('Caption file content is required', 400, 'INVALID_INPUT');
+    }
+    parseCaptionTrack(captionContent, format);
+
+    const eligible = await userHasWatchedMovie(userId, movieId);
+    if (!eligible) {
+        throw new AppError(
+            'You can only submit captions for movies you have a completed, paid booking for.',
+            403,
+            'NOT_ELIGIBLE_TO_SUBMIT'
+        );
+    }
+
+    let submission;
+    try {
+        submission = await CaptionSubmission.create({
+            movieId,
+            language: language.trim(),
+            contributorId: userId,
+            captionContent,
+            captionFormat: format,
+        });
+    } catch (error) {
+        if (error.code === 11000) {
+            throw new AppError('You already submitted a caption for this movie in this language.', 409, 'DUPLICATE_SUBMISSION');
+        }
+        throw error;
+    }
+
+    req.log.info({ movieId, language: submission.language, userId }, 'Caption track submitted');
+    res.json({
+        success: true,
+        submission: {
+            _id: submission._id,
+            movieId: submission.movieId,
+            language: submission.language,
+            contributorId: submission.contributorId,
+            captionFormat: submission.captionFormat,
+            createdAt: submission.createdAt,
+        },
+    });
+});
+
+export const getCaptionCues = asyncHandler(async (req, res) => {
+    const { submissionId } = req.params;
+    if (!mongoose.isValidObjectId(submissionId)) {
+        throw new AppError('Caption submission not found', 404, 'SUBMISSION_NOT_FOUND');
+    }
+    const submission = await CaptionSubmission.findById(submissionId)
+        .select('+captionContent captionFormat movieId language');
+    if (!submission) {
+        throw new AppError('Caption submission not found', 404, 'SUBMISSION_NOT_FOUND');
+    }
+    if (!submission.captionContent || !submission.captionFormat) {
+        throw new AppError('This submission has no in-player caption track', 404, 'CAPTION_TRACK_NOT_FOUND');
+    }
+
+    const submissions = await CaptionSubmission.find({
+        movieId: submission.movieId,
+        language: submission.language,
+    }).select('votes createdAt');
+    const winner = submissions.reduce((best, current) => {
+        if (!best) return current;
+        const score = current.votes.reduce((total, vote) => total + (vote.choice === 'up' ? 1 : -1), 0);
+        const bestScore = best.votes.reduce((total, vote) => total + (vote.choice === 'up' ? 1 : -1), 0);
+        if (score > bestScore || (score === bestScore && current.createdAt < best.createdAt)) return current;
+        return best;
+    }, null);
+    if (!winner?._id.equals(submission._id)) {
+        throw new AppError('Only the community-default caption track can be played', 404, 'CAPTION_TRACK_NOT_FOUND');
+    }
+
+    const cues = parseCaptionTrack(submission.captionContent, submission.captionFormat);
+    res.json({ success: true, cues });
 });
 
 export const voteCaption = asyncHandler(async (req, res) => {
@@ -106,6 +196,7 @@ export const listCaptionsForMovie = asyncHandler(async (req, res) => {
             _id: submission._id,
             language: submission.language,
             fileUrl: submission.fileUrl,
+            hasCaptionTrack: Boolean(submission.captionFormat),
             contributor: submission.contributorId,
             createdAt: submission.createdAt,
             ...tally,

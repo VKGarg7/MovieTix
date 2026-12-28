@@ -13,12 +13,12 @@ vi.mock('stripe', () => {
     return { default: MockStripe };
 });
 
-let SubProfile, createSubProfile, listSubProfiles, updateContentFilter, topUpWallet, setFrozen, resolveActingProfile;
+let SubProfile, createSubProfile, listSubProfiles, updateContentFilter, topUpWallet, setFrozen, setMonthlySpendLimit, resolveActingProfile;
 
 beforeAll(async () => {
     await startTestDb();
     ({ default: SubProfile } = await import('../models/SubProfile.js'));
-    ({ createSubProfile, listSubProfiles, updateContentFilter, topUpWallet, setFrozen } = await import('../controllers/subProfileController.js'));
+    ({ createSubProfile, listSubProfiles, updateContentFilter, topUpWallet, setFrozen, setMonthlySpendLimit } = await import('../controllers/subProfileController.js'));
     ({ resolveActingProfile } = await import('../middleware/actingProfile.js'));
 });
 
@@ -125,6 +125,39 @@ describe('setFrozen', () => {
         const unfreezeReq = createMockReq({ userId: 'parent-1', params: { id: subProfile._id.toString() }, body: { isFrozen: false } });
         const unfreezeResult = await invokeController(setFrozen, unfreezeReq);
         expect(unfreezeResult.body.subProfile.isFrozen).toBe(false);
+    });
+});
+
+describe('setMonthlySpendLimit', () => {
+    it('sets and clears a monthly cap for an owned sub-profile', async () => {
+        const subProfile = await SubProfile.create({ parentUserId: 'parent-1', name: 'Kid A' });
+        const params = { id: subProfile._id.toString() };
+
+        const setResult = await invokeController(setMonthlySpendLimit, createMockReq({
+            userId: 'parent-1', params, body: { monthlySpendLimit: 50 },
+        }));
+        expect(setResult.statusCode).toBe(200);
+        expect(setResult.body.subProfile.monthlySpendLimit).toBe(50);
+
+        const clearResult = await invokeController(setMonthlySpendLimit, createMockReq({
+            userId: 'parent-1', params, body: { monthlySpendLimit: null },
+        }));
+        expect(clearResult.statusCode).toBe(200);
+        expect(clearResult.body.subProfile.monthlySpendLimit).toBeNull();
+    });
+
+    it('rejects invalid caps and profiles owned by another parent', async () => {
+        const subProfile = await SubProfile.create({ parentUserId: 'parent-2', name: 'Kid B' });
+
+        const invalidResult = await invokeController(setMonthlySpendLimit, createMockReq({
+            userId: 'parent-1', params: { id: subProfile._id.toString() }, body: { monthlySpendLimit: -1 },
+        }));
+        expect(invalidResult.statusCode).toBe(400);
+
+        const ownershipResult = await invokeController(setMonthlySpendLimit, createMockReq({
+            userId: 'parent-1', params: { id: subProfile._id.toString() }, body: { monthlySpendLimit: 50 },
+        }));
+        expect(ownershipResult.statusCode).toBe(404);
     });
 });
 

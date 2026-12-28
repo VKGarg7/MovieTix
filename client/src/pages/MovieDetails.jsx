@@ -360,6 +360,13 @@ const MovieDetails = () => {
   const dateList = show ? Object.keys(show.dateTime || {}) : [];
   const showtimesForDate = selectedDate && show ? show.dateTime[selectedDate] || [] : [];
 
+  const playableCaptionTracks = captionLanguages.flatMap((entry) => {
+    const winner = entry.submissions.find((submission) => submission.isCommunityDefault);
+    return winner?.hasCaptionTrack
+      ? [{ submissionId: winner._id, language: entry.language }]
+      : [];
+  });
+
   if (!show) return <Loading />;
 
   return (
@@ -963,7 +970,12 @@ const MovieDetails = () => {
         </div>
       </div>
 
-      <TrailerModal open={trailerOpen} onClose={() => setTrailerOpen(false)} videoUrl={dummyTrailers[0].videoUrl} />
+      <TrailerModal
+        open={trailerOpen}
+        onClose={() => setTrailerOpen(false)}
+        videoUrl={dummyTrailers[0].videoUrl}
+        captionTracks={playableCaptionTracks}
+      />
 
       {/* gallery lightbox */}
       <AnimatePresence>

@@ -4,21 +4,41 @@ import { createMockReq, invokeController } from './helpers/mockReqRes.js';
 import { createTestTheater, createTestScreen, createTestMovie, createTestShow } from './helpers/factories.js';
 
 const getAdvisoriesMock = vi.fn();
+const stripeRefundsCreate = vi.fn().mockResolvedValue({ id: 're_weather' });
+const seatReleaseState = vi.hoisted(() => ({ fail: false }));
 vi.mock('../utils/weatherAdvisory.js', () => ({
     getActiveSevereAdvisories: (...args) => getAdvisoriesMock(...args),
+}));
+
+vi.mock('../utils/seatOperations.js', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        releaseSeatsAndNotifyWaitlist: async (...args) => {
+            if (seatReleaseState.fail) throw new Error('Simulated seat release failure');
+            return actual.releaseSeatsAndNotifyWaitlist(...args);
+        },
+    };
+});
+
+vi.mock('stripe', () => ({
+    default: function MockStripe() {
+        this.refunds = { create: stripeRefundsCreate };
+    },
 }));
 
 vi.mock('axios', () => ({
     default: { create: () => ({ get: vi.fn() }) },
 }));
 
-let Show, Booking, getRescheduleCandidates, executeReschedule;
+let Show, Booking, getRescheduleCandidates, executeReschedule, refundWeatherEligibleBooking, cancelBooking;
 
 beforeAll(async () => {
     await startTestDb();
     ({ default: Show } = await import('../models/Show.js'));
     ({ default: Booking } = await import('../models/Booking.js'));
-    ({ getRescheduleCandidates, executeReschedule } = await import('../controllers/bookingController.js'));
+    ({ getRescheduleCandidates, executeReschedule, refundWeatherEligibleBooking, cancelBooking } =
+        await import('../controllers/bookingController.js'));
 });
 
 afterAll(async () => {
@@ -28,6 +48,8 @@ afterAll(async () => {
 beforeEach(async () => {
     await clearTestDb();
     getAdvisoriesMock.mockReset();
+    stripeRefundsCreate.mockClear();
+    seatReleaseState.fail = false;
 });
 
 const createEligibleBooking = async ({ showOverrides = {}, bookingOverrides = {} } = {}) => {
@@ -54,6 +76,63 @@ const createEligibleBooking = async ({ showOverrides = {}, bookingOverrides = {}
 };
 
 const req = (overrides) => createMockReq({ userId: 'user-a', ...overrides });
+
+describe('refundWeatherEligibleBooking', () => {
+    it('refunds an eligible booking inside the normal cutoff and clears its weather flag', async () => {
+        const { show, booking } = await createEligibleBooking({
+            showOverrides: { showDateTime: new Date(Date.now() + 30 * 60 * 1000) },
+            bookingOverrides: { paymentIntentId: 'pi_weather_test' },
+        });
+
+        const result = await invokeController(refundWeatherEligibleBooking, req({
+            params: { bookingId: booking._id.toString() },
+        }));
+
+        expect(result.statusCode).toBe(200);
+        expect(result.body.message).toBe('Weather refund initiated');
+        expect(stripeRefundsCreate).toHaveBeenCalledWith({ payment_intent: 'pi_weather_test' });
+        const updatedBooking = await Booking.findById(booking._id);
+        expect(updatedBooking.status).toBe('cancelled');
+        expect(updatedBooking.isPaid).toBe(false);
+        expect(updatedBooking.weatherRescheduleEligible).toBe(false);
+        expect(Object.keys((await Show.findById(show._id)).occupiedSeats)).not.toContain('A1');
+    });
+
+    it('rejects an ineligible booking and leaves normal cancellation cutoffs intact', async () => {
+        const { booking } = await createEligibleBooking({
+            showOverrides: { showDateTime: new Date(Date.now() + 30 * 60 * 1000) },
+            bookingOverrides: { weatherRescheduleEligible: false, paymentIntentId: 'pi_weather_test' },
+        });
+        const params = { bookingId: booking._id.toString() };
+
+        const weatherResult = await invokeController(refundWeatherEligibleBooking, req({ params }));
+        expect(weatherResult.statusCode).toBe(400);
+        expect(weatherResult.body.code).toBe('NOT_WEATHER_ELIGIBLE');
+        expect(stripeRefundsCreate).not.toHaveBeenCalled();
+
+        const regularResult = await invokeController(cancelBooking, req({ params }));
+        expect(regularResult.statusCode).toBe(400);
+        expect(regularResult.body.code).toBe('CANCELLATION_WINDOW_PASSED');
+        expect(stripeRefundsCreate).not.toHaveBeenCalled();
+    });
+
+    it('handles a seat-release failure without leaving the claimed booking untracked', async () => {
+        const { show, booking } = await createEligibleBooking({
+            bookingOverrides: { paymentIntentId: 'pi_weather_test' },
+        });
+        seatReleaseState.fail = true;
+
+        const result = await invokeController(refundWeatherEligibleBooking, req({
+            params: { bookingId: booking._id.toString() },
+        }));
+
+        expect(result.statusCode).toBe(500);
+        expect(stripeRefundsCreate).not.toHaveBeenCalled();
+        const updatedBooking = await Booking.findById(booking._id);
+        expect(updatedBooking.status).toBe('pending-cancellation');
+        expect(Object.keys((await Show.findById(show._id)).occupiedSeats)).toContain('A1');
+    });
+});
 
 describe('getRescheduleCandidates', () => {
     it('returns a fallback:refund signal when no other same-movie show exists in window', async () => {

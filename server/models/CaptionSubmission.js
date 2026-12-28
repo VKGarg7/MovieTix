@@ -9,7 +9,9 @@ const captionSubmissionSchema = new mongoose.Schema({
     movieId: { type: String, required: true, ref: 'Movie' },
     language: { type: String, required: true, trim: true },
     contributorId: { type: String, required: true, ref: 'User' },
-    fileUrl: { type: String, required: true },
+    fileUrl: { type: String, default: null },
+    captionContent: { type: String, default: null, select: false },
+    captionFormat: { type: String, enum: ['srt', 'vtt'], default: null },
     votes: { type: [voteSchema], default: [] },
 }, { timestamps: true });
 

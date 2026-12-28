@@ -3,14 +3,15 @@ import { startTestDb, stopTestDb, clearTestDb } from './helpers/testDb.js';
 import { createMockReq, invokeController } from './helpers/mockReqRes.js';
 import { createTestTheater, createTestScreen, createTestMovie, createTestShow } from './helpers/factories.js';
 
-let CaptionSubmission, Booking, submitCaption, voteCaption, listCaptionsForMovie;
+let CaptionSubmission, Booking, submitCaption, submitCaptionTrack, getCaptionCues, voteCaption, listCaptionsForMovie;
 
 beforeAll(async () => {
     await startTestDb();
     ({ default: CaptionSubmission } = await import('../models/CaptionSubmission.js'));
     ({ default: Booking } = await import('../models/Booking.js'));
     await import('../models/User.js'); // registers the User model for .populate('contributorId')
-    ({ submitCaption, voteCaption, listCaptionsForMovie } = await import('../controllers/captionController.js'));
+    ({ submitCaption, submitCaptionTrack, getCaptionCues, voteCaption, listCaptionsForMovie } =
+        await import('../controllers/captionController.js'));
 });
 
 afterAll(async () => {
@@ -84,6 +85,66 @@ describe('submitCaption', () => {
 
         expect(result.statusCode).toBe(409);
         expect(result.body.code).toBe('DUPLICATE_SUBMISSION');
+    });
+});
+
+describe('caption track upload and playback', () => {
+    const srt = '1\n00:00:01,000 --> 00:00:02,500\nHello cinema';
+
+    it('accepts a verified viewer upload and returns timed cues without exposing file content', async () => {
+        const { movie } = await setupWatchedMovie();
+        const result = await invokeController(submitCaptionTrack, req({
+            query: { movieId: movie._id.toString(), language: 'Spanish', format: 'srt' },
+            body: srt,
+        }));
+
+        expect(result.statusCode).toBe(200);
+        expect(result.body.submission.captionFormat).toBe('srt');
+        expect(result.body.submission.captionContent).toBeUndefined();
+
+        const cueResult = await invokeController(getCaptionCues, createMockReq({
+            params: { submissionId: result.body.submission._id.toString() },
+        }));
+        expect(cueResult.statusCode, JSON.stringify(cueResult.body)).toBe(200);
+        expect(cueResult.body.cues).toEqual([{ startTime: 1, endTime: 2.5, text: 'Hello cinema' }]);
+    });
+
+    it('does not serve a track that is not the language community default', async () => {
+        const { movie } = await setupWatchedMovie({ userId: 'user-b' });
+        const older = await CaptionSubmission.create({
+            movieId: movie._id,
+            language: 'Spanish',
+            contributorId: 'user-b',
+            captionContent: srt,
+            captionFormat: 'srt',
+        });
+        const newer = await CaptionSubmission.create({
+            movieId: movie._id,
+            language: 'Spanish',
+            contributorId: 'user-c',
+            captionContent: srt,
+            captionFormat: 'srt',
+            votes: [{ userId: 'user-d', choice: 'up' }],
+        });
+
+        const olderResult = await invokeController(getCaptionCues, createMockReq({
+            params: { submissionId: older._id.toString() },
+        }));
+        const newerResult = await invokeController(getCaptionCues, createMockReq({
+            params: { submissionId: newer._id.toString() },
+        }));
+
+        expect(olderResult.statusCode).toBe(404);
+        expect(olderResult.body.code).toBe('CAPTION_TRACK_NOT_FOUND');
+        expect(newerResult.statusCode, JSON.stringify(newerResult.body)).toBe(200);
+    });
+
+    it('returns not found for malformed submission IDs', async () => {
+        const result = await invokeController(getCaptionCues, createMockReq({
+            params: { submissionId: 'not-an-object-id' },
+        }));
+        expect(result.statusCode).toBe(404);
+        expect(result.body.code).toBe('SUBMISSION_NOT_FOUND');
     });
 });
 

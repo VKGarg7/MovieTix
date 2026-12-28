@@ -8,6 +8,9 @@ const subProfileSchema = new mongoose.Schema({
         genres: {type: [String], default: []},
     },
     walletBalance: {type: Number, default: 0, min: 0},
+    monthlySpendLimit: {type: Number, default: null, min: 0},
+    monthlySpendAmount: {type: Number, default: 0, min: 0},
+    monthlySpendPeriod: {type: String, default: ''},
     isFrozen: {type: Boolean, default: false},
 }, {timestamps: true});
 
