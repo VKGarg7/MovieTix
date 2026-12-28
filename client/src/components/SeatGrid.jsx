@@ -114,7 +114,7 @@ const SeatGrid = ({ rows, onSeatClick, seatState, onSeatPreview }) => {
   const defaultFocusSeatId = flatSeats[0]?.[0];
 
   return (
-    <div className="w-full max-w-full overflow-x-auto no-scrollbar">
+    <div className="w-full min-w-0 max-w-full overflow-x-auto pb-2">
       <motion.div
         ref={containerRef}
         onMouseMove={handleMouseMove}
@@ -122,47 +122,55 @@ const SeatGrid = ({ rows, onSeatClick, seatState, onSeatPreview }) => {
         style={{ rotateX, rotateY, transformPerspective: 1200 }}
         role="grid"
         aria-label="Seat map"
-        className="flex flex-col items-center mt-10 text-xs text-gray-300 gap-1.5 max-h-[60vh] overflow-y-auto no-scrollbar py-1 w-max mx-auto"
+        className="flex w-max min-w-full flex-col items-center mt-10 text-xs text-gray-300 gap-1.5 max-h-[60vh] overflow-y-auto no-scrollbar py-1 mx-auto"
       >
         {seatRows.map((row) => {
           const { label, icon: SeatIcon } = getSeatTypeMeta(row.seatType);
           const isAccessible = row.seatType === "accessible";
+          const centerSeat = Math.ceil(row.seatCount / 2);
 
           return (
-            <div key={row.label} role="row" className="flex items-center gap-3 mt-2">
+            <div key={row.label} role="row" className="flex w-max items-center gap-2.5 mt-2">
               <span className="w-4 shrink-0 text-gray-500" aria-hidden="true">{row.label}</span>
-              <div className="flex flex-nowrap items-center gap-2.5">
+              <div className="flex flex-nowrap items-center gap-1.5">
                 {Array.from({ length: row.seatCount }, (_, i) => {
                   const seatId = `${row.label}${i + 1}`;
                   const { selected, disabled, extraClass } = seatState(seatId);
                   const stateLabel = seatStateLabel(selected, disabled);
                   const isTabStop = (focusedSeatId || defaultFocusSeatId) === seatId;
+                  const distanceFromCenter = Math.abs(i - (row.seatCount - 1) / 2) / Math.max((row.seatCount - 1) / 2, 1);
+                  const rowCurve = Math.round(distanceFromCenter ** 2 * 7);
 
                   return (
-                    <Seat
-                      key={seatId}
-                      seatId={seatId}
-                      seatType={row.seatType}
-                      selected={selected}
-                      disabled={disabled}
-                      extraClass={extraClass}
-                      Icon={SeatIcon}
-                      isAccessible={isAccessible}
-                      tabIndex={isTabStop ? 0 : -1}
-                      ariaLabel={`Seat ${seatId}, ${label.toLowerCase()}, ${stateLabel}`}
-                      ariaSelected={selected}
-                      buttonRef={(el) => { buttonRefs.current[seatId] = el; }}
-                      onFocus={() => {
-                        setFocusedSeatId(seatId);
-                        onSeatPreview?.(seatId, row);
-                      }}
-                      onMouseEnter={() => onSeatPreview?.(seatId, row)}
-                      onClick={() => onSeatClick(seatId)}
-                      onKeyDown={(e) => handleKeyDown(e, seatId, disabled)}
-                    />
+                    <React.Fragment key={seatId}>
+                      {i === centerSeat && <span aria-hidden="true" className="w-3 shrink-0" />}
+                      <div style={{ paddingTop: `${rowCurve}px` }}>
+                        <Seat
+                          seatId={seatId}
+                          seatType={row.seatType}
+                          selected={selected}
+                          disabled={disabled}
+                          extraClass={extraClass}
+                          Icon={isAccessible ? SeatIcon : null}
+                          isAccessible={isAccessible}
+                          tabIndex={isTabStop ? 0 : -1}
+                          ariaLabel={`Seat ${seatId}, ${label.toLowerCase()}, ${stateLabel}`}
+                          ariaSelected={selected}
+                          buttonRef={(el) => { buttonRefs.current[seatId] = el; }}
+                          onFocus={() => {
+                            setFocusedSeatId(seatId);
+                            onSeatPreview?.(seatId, row);
+                          }}
+                          onMouseEnter={() => onSeatPreview?.(seatId, row)}
+                          onClick={() => onSeatClick(seatId)}
+                          onKeyDown={(e) => handleKeyDown(e, seatId, disabled)}
+                        />
+                      </div>
+                    </React.Fragment>
                   );
                 })}
               </div>
+              <span className="w-4 shrink-0 text-gray-500" aria-hidden="true">{row.label}</span>
             </div>
           );
         })}

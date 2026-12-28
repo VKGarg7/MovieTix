@@ -125,7 +125,7 @@ const SeatStep = () => {
   const ticketTotal = pricePerSeat * state.selectedSeats.length;
 
   return (
-    <div className="flex flex-col items-center">
+    <div className="flex w-full min-w-0 flex-col items-center">
       <div className="self-start w-full flex items-center justify-between flex-wrap gap-3">
         <StepHeader step={4} title="Select Your Seats" />
         <div className="flex items-center gap-1.5 mb-8">
@@ -181,10 +181,11 @@ const SeatStep = () => {
         </AnimatePresence>
       </div>
 
-      <div className="relative mt-4">
+      <div className="relative mt-4 w-full min-w-0 max-w-full">
         <motion.div
           animate={{ scale: ZOOM_LEVELS[zoomIndex] }}
           transition={{ type: "spring", stiffness: 250, damping: 26 }}
+          className="w-full min-w-0"
           style={{ transformOrigin: "top center" }}
         >
           <SeatGrid
@@ -205,7 +206,7 @@ const SeatStep = () => {
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
-              className="pointer-events-none absolute left-1/2 -translate-x-1/2 -top-2 glass-panel px-4 py-2 text-xs whitespace-nowrap z-10"
+              className="pointer-events-none absolute left-1/2 -translate-x-1/2 -top-10 glass-panel px-4 py-2 text-xs whitespace-nowrap z-10"
             >
               <span className="font-medium">Seat {hoveredSeat}</span>
               <span className="text-gray-400"> · {hoveredMeta.label} · {currency}{pricePerSeat}</span>
