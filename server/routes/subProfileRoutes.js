@@ -1,6 +1,6 @@
 import express from 'express';
 import {
-    createSubProfile, listSubProfiles, updateContentFilter, topUpWallet, setFrozen, getSubProfileBookingHistory,
+    createSubProfile, listSubProfiles, updateContentFilter, topUpWallet, setFrozen, setMonthlySpendLimit, getSubProfileBookingHistory,
 } from '../controllers/subProfileController.js';
 import { protectUser } from '../middleware/auth.js';
 
@@ -184,6 +184,41 @@ subProfileRouter.post('/:id/topup', protectUser, topUpWallet);
  *         $ref: '#/components/responses/ServerError'
  */
 subProfileRouter.patch('/:id/freeze', protectUser, setFrozen);
+
+/**
+ * @openapi
+ * /sub-profile/{id}/allowance:
+ *   patch:
+ *     summary: Set or clear a sub-profile's monthly wallet spending limit
+ *     tags: [SubProfile]
+ *     security:
+ *       - bearerAuth: []
+ *     description: "Auth: signed-in user, must own the sub-profile. Pass null to remove the limit; the limit resets at the start of each UTC month."
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [monthlySpendLimit]
+ *             properties:
+ *               monthlySpendLimit: { type: number, nullable: true, minimum: 0, maximum: 10000, example: 50 }
+ *     responses:
+ *       200:
+ *         description: Monthly limit updated
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ */
+subProfileRouter.patch('/:id/allowance', protectUser, setMonthlySpendLimit);
 
 /**
  * @openapi

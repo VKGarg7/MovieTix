@@ -5,9 +5,11 @@ import asyncHandler from '../utils/asyncHandler.js';
 import AppError from '../utils/AppError.js';
 import { recordAudit } from '../utils/auditLog.js';
 import { parsePagination, buildPageMeta } from '../utils/pagination.js';
+import { getCurrentSpendPeriod } from '../utils/walletPricing.js';
 
 const MIN_TOPUP_AMOUNT = 5;
 const MAX_TOPUP_AMOUNT = 1000;
+const MAX_MONTHLY_SPEND_LIMIT = 10000;
 
 const loadOwnedSubProfile = async (userId, subProfileId) => {
     const subProfile = await SubProfile.findOne({ _id: subProfileId, parentUserId: userId });
@@ -55,7 +57,15 @@ export const createSubProfile = asyncHandler(async (req, res) => {
 export const listSubProfiles = asyncHandler(async (req, res) => {
     const { userId } = req.auth();
     const subProfiles = await SubProfile.find({ parentUserId: userId }).sort({ createdAt: 1 });
-    res.json({ success: true, subProfiles });
+    const period = getCurrentSpendPeriod();
+    res.json({
+        success: true,
+        subProfiles: subProfiles.map(profile => {
+            const result = profile.toObject();
+            result.currentMonthSpend = result.monthlySpendPeriod === period ? result.monthlySpendAmount : 0;
+            return result;
+        }),
+    });
 });
 
 export const updateContentFilter = asyncHandler(async (req, res) => {
@@ -144,6 +154,37 @@ export const setFrozen = asyncHandler(async (req, res) => {
     });
 
     req.log.info({ subProfileId: id, userId, isFrozen }, 'Sub-profile wallet freeze state updated');
+    res.json({ success: true, subProfile });
+});
+
+export const setMonthlySpendLimit = asyncHandler(async (req, res) => {
+    const { userId } = req.auth();
+    const { id } = req.params;
+    const { monthlySpendLimit } = req.body;
+
+    if (monthlySpendLimit !== null
+        && (typeof monthlySpendLimit !== 'number' || !Number.isFinite(monthlySpendLimit)
+            || monthlySpendLimit < 0 || monthlySpendLimit > MAX_MONTHLY_SPEND_LIMIT)) {
+        throw new AppError(`monthlySpendLimit must be null or between 0 and ${MAX_MONTHLY_SPEND_LIMIT}`, 400, 'INVALID_INPUT');
+    }
+
+    await loadOwnedSubProfile(userId, id);
+    const roundedLimit = monthlySpendLimit === null
+        ? null
+        : Math.round((monthlySpendLimit + Number.EPSILON) * 100) / 100;
+    const subProfile = await SubProfile.findOneAndUpdate(
+        { _id: id, parentUserId: userId },
+        { $set: { monthlySpendLimit: roundedLimit } },
+        { new: true }
+    );
+
+    await recordAudit({
+        req, action: 'update', entityType: 'Wallet', entityId: subProfile._id,
+        diff: { monthlySpendLimit: roundedLimit },
+        actorRole: 'parent',
+    });
+
+    req.log.info({ subProfileId: id, userId, monthlySpendLimit: roundedLimit }, 'Sub-profile monthly wallet limit updated');
     res.json({ success: true, subProfile });
 });
 

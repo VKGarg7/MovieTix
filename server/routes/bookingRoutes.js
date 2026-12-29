@@ -1,5 +1,5 @@
 import express from 'express';
-import { createBooking, getBookingStatus, getOccupiedSeats, cancelBooking, getBookingCalendar, getBookingPickupQr, verifyBookingPickup, getBookingWalletLink, getRescheduleCandidates, executeReschedule } from '../controllers/bookingController.js';
+import { createBooking, getBookingStatus, getOccupiedSeats, cancelBooking, refundWeatherEligibleBooking, getBookingCalendar, getBookingPickupQr, verifyBookingPickup, getBookingWalletLink, getRescheduleCandidates, executeReschedule } from '../controllers/bookingController.js';
 import { protectUser, protectAdmin } from '../middleware/auth.js';
 import { resolveActingProfile } from '../middleware/actingProfile.js';
 import { seatPollingLimiter } from '../middleware/rateLimit.js';
@@ -143,6 +143,34 @@ bookingRouter.get('/status/:bookingId', protectUser, getBookingStatus);
  *         $ref: '#/components/responses/ServerError'
  */
 bookingRouter.post('/cancel/:bookingId', protectUser, cancelBooking);
+
+/**
+ * @openapi
+ * /booking/weather-refund/{bookingId}:
+ *   post:
+ *     summary: Refund a weather-eligible booking without the standard cancellation cutoff
+ *     tags: [Booking]
+ *     security:
+ *       - bearerAuth: []
+ *     description: "Auth: signed-in user who owns the booking. Requires a paid, confirmed booking currently flagged weatherRescheduleEligible."
+ *     parameters:
+ *       - in: path
+ *         name: bookingId
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Weather refund initiated and booking cancelled
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ *       409:
+ *         $ref: '#/components/responses/Conflict'
+ */
+bookingRouter.post('/weather-refund/:bookingId', protectUser, refundWeatherEligibleBooking);
 
 /**
  * @openapi

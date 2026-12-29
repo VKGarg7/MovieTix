@@ -879,10 +879,6 @@ const MyBookings = () => {
             getMyBookings(activeTab, page);
             refreshTabCounts();
           }}
-          onRefund={(bookingId) => {
-            setWeatherModalBooking(null);
-            handleCancel(bookingId);
-          }}
         />
       )}
 

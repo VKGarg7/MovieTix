@@ -576,12 +576,7 @@ export const getBookingWalletLink = asyncHandler(async (req, res) => {
 });
 
 
-export const cancelBooking = asyncHandler(async(req, res) => {
-    const {userId} = req.auth();
-    const {bookingId} = req.params;
-
-    const booking = await loadOwnedBooking(bookingId, userId);
-
+const cancelAndRefundBooking = async ({ req, res, booking, bookingId, userId, weatherRefund = false }) => {
     if (booking.status === 'cancelled') {
         throw new AppError('Booking is already cancelled', 409, 'ALREADY_CANCELLED');
     }
@@ -596,20 +591,33 @@ export const cancelBooking = asyncHandler(async(req, res) => {
     if (!show) {
         throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
     }
-
-    const cutoffHours = show.screen?.theater?.cancellationPolicy?.cutoffHoursBeforeShow ?? 2;
-    const cutoffMs = cutoffHours * 60 * 60 * 1000;
-    if (show.showDateTime.getTime() - Date.now() < cutoffMs) {
-        throw new AppError(`Bookings can only be cancelled at least ${cutoffHours} hour(s) before the showtime`, 400, 'CANCELLATION_WINDOW_PASSED');
+    if (!weatherRefund) {
+        const cutoffHours = show.screen?.theater?.cancellationPolicy?.cutoffHoursBeforeShow ?? 2;
+        const cutoffMs = cutoffHours * 60 * 60 * 1000;
+        if (show.showDateTime.getTime() - Date.now() < cutoffMs) {
+            throw new AppError(`Bookings can only be cancelled at least ${cutoffHours} hour(s) before the showtime`, 400, 'CANCELLATION_WINDOW_PASSED');
+        }
     }
 
-    await releaseSeatsAndNotifyWaitlist(booking.show, booking.bookedSeats);
-    await TicketTransfer.updateMany(
-        { booking: booking._id, status: 'pending' },
-        { $set: { status: 'cancelled' } }
+    const claimFilter = { _id: booking._id, user: userId, status: 'confirmed', isPaid: true };
+    if (weatherRefund) claimFilter.weatherRescheduleEligible = true;
+    const claimedBooking = await Booking.findOneAndUpdate(
+        claimFilter,
+        { $set: { status: 'pending-cancellation' } },
+        { new: true }
     );
+    if (!claimedBooking) {
+        throw new AppError('Booking cancellation is already being processed', 409, 'CANCELLATION_PENDING');
+    }
+    booking = claimedBooking;
 
     try {
+        await releaseSeatsAndNotifyWaitlist(booking.show, booking.bookedSeats);
+        await TicketTransfer.updateMany(
+            { booking: booking._id, status: 'pending' },
+            { $set: { status: 'cancelled' } }
+        );
+
         if (booking.bookedAsSubProfile) {
             await refundWalletAtomic(booking.bookedAsSubProfile, booking.amount);
         } else if (booking.paymentIntentId) {
@@ -619,6 +627,8 @@ export const cancelBooking = asyncHandler(async(req, res) => {
 
         booking.status = 'cancelled';
         booking.isPaid = false;
+        booking.weatherRescheduleEligible = false;
+        booking.weatherRescheduleReason = null;
         await booking.save();
 
         if (booking.couponCode) {
@@ -642,16 +652,41 @@ export const cancelBooking = asyncHandler(async(req, res) => {
         }
 
         req.log.info({ bookingId, userId }, 'Booking cancelled and refunded');
-        res.json({ success: true, message: 'Booking cancelled and refund initiated' });
+        res.json({
+            success: true,
+            message: weatherRefund ? 'Weather refund initiated' : 'Booking cancelled and refund initiated',
+        });
     } catch (error) {
-        req.log.error({ err: error, bookingId }, 'Refund failed after seats released, re-occupying seats for manual review');
-        await occupySeatsAtomic(booking.show, booking.bookedSeats, userId);
+        req.log.error({ err: error, bookingId }, 'Cancellation/refund failed; re-occupying seats for manual review');
+        try {
+            await occupySeatsAtomic(booking.show, booking.bookedSeats, userId);
+        } catch (seatError) {
+            req.log.error({ err: seatError, bookingId }, 'Failed to re-occupy seats after cancellation failure');
+        }
         booking.status = 'pending-cancellation';
         await booking.save();
         throw error;
     }
+};
+
+export const cancelBooking = asyncHandler(async(req, res) => {
+    const {userId} = req.auth();
+    const {bookingId} = req.params;
+    const booking = await loadOwnedBooking(bookingId, userId);
+
+    await cancelAndRefundBooking({ req, res, booking, bookingId, userId });
 });
 
+export const refundWeatherEligibleBooking = asyncHandler(async(req, res) => {
+    const { userId } = req.auth();
+    const { bookingId } = req.params;
+    const booking = await loadOwnedBooking(bookingId, userId);
+    if (!booking.isPaid || booking.status !== 'confirmed' || !booking.weatherRescheduleEligible) {
+        throw new AppError('Only paid, confirmed, weather-eligible bookings can use the weather refund', 400, 'NOT_WEATHER_ELIGIBLE');
+    }
+
+    await cancelAndRefundBooking({ req, res, booking, bookingId, userId, weatherRefund: true });
+});
 
 const RESCHEDULE_WINDOW_DAYS = 7;
 

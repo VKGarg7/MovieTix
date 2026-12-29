@@ -24,7 +24,7 @@ const formatTime = (s) => {
 
 const getVideoId = (url) => url?.split("v=")[1]?.split("&")[0];
 
-const CinematicPlayer = ({ trailer, poster, onEnded }) => {
+const CinematicPlayer = ({ trailer, poster, onEnded, captionCues = [], autoPlay = false }) => {
   const containerRef = useRef(null);
   const playerElRef = useRef(null);
   const playerRef = useRef(null);
@@ -54,7 +54,7 @@ const CinematicPlayer = ({ trailer, poster, onEnded }) => {
       playerRef.current = new window.YT.Player(playerElRef.current, {
         videoId: getVideoId(trailer.videoUrl),
         playerVars: {
-          autoplay: 0,
+          autoplay: autoPlay ? 1 : 0,
           controls: 0,
           rel: 0,
           modestbranding: 1,
@@ -120,6 +120,10 @@ const CinematicPlayer = ({ trailer, poster, onEnded }) => {
     rafRef.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafRef.current);
   }, []);
+
+  useEffect(() => {
+    setCaptionsOn(captionCues.length > 0);
+  }, [captionCues]);
 
   useEffect(() => {
     const onFsChange = () => setFullscreen(!!document.fullscreenElement);
@@ -215,6 +219,9 @@ const CinematicPlayer = ({ trailer, poster, onEnded }) => {
   };
 
   const pct = duration ? (current / duration) * 100 : 0;
+  const activeCaption = captionsOn
+    ? captionCues.find((cue) => current >= cue.startTime && current < cue.endTime)?.text
+    : null;
 
   return (
     <div className="relative [perspective:1400px]">
@@ -243,7 +250,7 @@ const CinematicPlayer = ({ trailer, poster, onEnded }) => {
         />
 
         <div className="relative rounded-[25px] overflow-hidden bg-black aspect-[21/9]">
-          {!ready && (
+          {!ready && poster && (
             <img
               src={poster}
               alt=""
@@ -254,6 +261,18 @@ const CinematicPlayer = ({ trailer, poster, onEnded }) => {
           )}
 
           <div ref={playerElRef} className="absolute inset-0 w-full h-full pointer-events-none" />
+
+          {activeCaption && (
+            <div
+              role="status"
+              aria-live="off"
+              className="absolute inset-x-5 bottom-24 z-10 text-center pointer-events-none"
+            >
+              <span className="inline-block max-w-full rounded-lg bg-black/80 px-4 py-2 text-sm md:text-base text-white whitespace-pre-line shadow-lg">
+                {activeCaption}
+              </span>
+            </div>
+          )}
 
           <div
             className="absolute inset-0 pointer-events-none mix-blend-screen"
@@ -339,8 +358,9 @@ const CinematicPlayer = ({ trailer, poster, onEnded }) => {
               <div className="flex items-center gap-1.5 md:gap-2">
                 <button
                   onClick={() => setCaptionsOn((v) => !v)}
-                  aria-label="Toggle captions"
+                  aria-label={captionsOn ? "Turn off community captions" : "Turn on community captions"}
                   aria-pressed={captionsOn}
+                  disabled={captionCues.length === 0}
                   className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors ${
                     captionsOn ? "bg-primary/20 border-primary/40 text-primary" : "border-transparent hover:bg-white/10 text-white/80"
                   }`}

@@ -19,6 +19,8 @@ const SubProfilesTab = () => {
   const [expandedId, setExpandedId] = useState(null);
   const [historyById, setHistoryById] = useState({});
   const [topUpAmounts, setTopUpAmounts] = useState({});
+  const [allowanceAmounts, setAllowanceAmounts] = useState({});
+  const [allowanceSavingId, setAllowanceSavingId] = useState(null);
 
   const authHeaders = async () => ({ Authorization: `Bearer ${await getToken()}` });
 
@@ -111,6 +113,36 @@ const SubProfilesTab = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to update wallet");
     }
+  };
+
+  const handleSetAllowance = async (subProfile) => {
+    const rawAmount = Object.prototype.hasOwnProperty.call(allowanceAmounts, subProfile._id)
+      ? allowanceAmounts[subProfile._id]
+      : subProfile.monthlySpendLimit ?? "";
+    const monthlySpendLimit = rawAmount === "" ? null : Number(rawAmount);
+    if (monthlySpendLimit !== null
+      && (!Number.isFinite(monthlySpendLimit) || monthlySpendLimit < 0 || monthlySpendLimit > 10000)) {
+      toast.error("Enter a monthly cap between $0 and $10,000, or leave it blank for no cap");
+      return;
+    }
+
+    setAllowanceSavingId(subProfile._id);
+    try {
+      const { data } = await axios.patch(
+        `/api/sub-profile/${subProfile._id}/allowance`,
+        { monthlySpendLimit },
+        { headers: await authHeaders() }
+      );
+      if (data.success) {
+        toast.success(monthlySpendLimit === null ? "Monthly cap removed" : "Monthly cap updated");
+        fetchSubProfiles();
+      } else {
+        toast.error(data.message || "Failed to update monthly cap");
+      }
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to update monthly cap");
+    }
+    setAllowanceSavingId(null);
   };
 
   const handleToggleHistory = async (subProfileId) => {
@@ -257,6 +289,42 @@ const SubProfilesTab = () => {
                   >
                     {isActing ? "Browsing as this profile" : "Switch to this profile"}
                   </button>
+                </div>
+
+                <div className="flex flex-wrap items-end justify-between gap-3 pt-3 border-t border-white/10">
+                  <div>
+                    <p className="text-sm font-medium">Monthly spending cap</p>
+                    <p className="text-xs text-gray-400">
+                      ${Number(subProfile.currentMonthSpend || 0).toFixed(2)} spent this month
+                      {subProfile.monthlySpendLimit === null || subProfile.monthlySpendLimit === undefined
+                        ? " · No cap"
+                        : ` of $${subProfile.monthlySpendLimit.toFixed(2)}`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      max="10000"
+                      step="0.01"
+                      aria-label={`Monthly spending cap for ${subProfile.name}`}
+                      placeholder="No cap"
+                      value={
+                        Object.prototype.hasOwnProperty.call(allowanceAmounts, subProfile._id)
+                          ? allowanceAmounts[subProfile._id]
+                          : subProfile.monthlySpendLimit ?? ""
+                      }
+                      onChange={(e) => setAllowanceAmounts((prev) => ({ ...prev, [subProfile._id]: e.target.value }))}
+                      className="w-28 bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm"
+                    />
+                    <button
+                      onClick={() => handleSetAllowance(subProfile)}
+                      disabled={allowanceSavingId === subProfile._id}
+                      className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs cursor-pointer disabled:opacity-50"
+                    >
+                      {allowanceSavingId === subProfile._id ? "Saving..." : "Set cap"}
+                    </button>
+                  </div>
                 </div>
 
                 {expandedId === subProfile._id && (
