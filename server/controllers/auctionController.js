@@ -9,6 +9,7 @@ import { recordAudit } from "../utils/auditLog.js";
 import { assertScreenBelongsToTheater, SCREEN_WITH_THEATER } from "../utils/theaterScope.js";
 import { buildSeatCapacityByRow, isSeatValidForScreen } from "../utils/seatId.js";
 import { occupySeatsIfFree, releaseSeatsAndNotifyWaitlist } from "../utils/seatOperations.js";
+import { getSeatReleaseStatus } from "../utils/seatReleases.js";
 
 const MIN_AUCTION_WINDOW_MINUTES = 10;
 
@@ -57,6 +58,9 @@ export const openSeatAuction = asyncHandler(async (req, res) => {
     const seatCapacityByRow = buildSeatCapacityByRow(show.screen);
     if (!isSeatValidForScreen(seatId, seatCapacityByRow)) {
         throw new AppError('Invalid seat for this screen', 400, 'INVALID_SEATS');
+    }
+    if (getSeatReleaseStatus(show).lockedSeats.includes(seatId)) {
+        throw new AppError('This seat is reserved for a later ticket drop', 409, 'SEAT_NOT_RELEASED');
     }
 
     let charity = null;

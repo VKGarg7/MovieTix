@@ -2,6 +2,7 @@ import express from 'express';
 import { protectAdmin, requireSuperAdmin } from '../middleware/auth.js';
 import { exportBookingsCsv, getAllBookings, getAllShows, getAuditLog, getDashboardAnalytics, getDashboardData, getRecentActivity, isAdmin } from '../controllers/adminController.js';
 import { getAdminOccupancyPulse } from '../controllers/showController.js';
+import { getAdminVenueQuality } from '../controllers/venueRatingController.js';
 
 const adminRouter = express.Router();
 
@@ -109,6 +110,34 @@ adminRouter.get('/dashboard-data', protectAdmin , getDashboardData);
  *         $ref: '#/components/responses/ServerError'
  */
 adminRouter.get('/dashboard-analytics', protectAdmin , getDashboardAnalytics);
+
+/**
+ * @openapi
+ * /admin/venue-quality:
+ *   get:
+ *     summary: Get theater and screen venue-quality ratings and recent declines
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     description: >
+ *       Auth: admin only. Theater-admins are scoped to their assigned theater.
+ *       Scores require at least five ratings; a dimension is flagged when its
+ *       latest 7-day average is at least 0.5 points below the prior 7 days,
+ *       with at least three ratings in each period.
+ *     parameters:
+ *       - in: query
+ *         name: theaterId
+ *         schema: { type: string }
+ *         description: Super-admin only. Restricts results to a single theater.
+ *     responses:
+ *       200:
+ *         description: Venue-quality scores by screen
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       403:
+ *         $ref: '#/components/responses/Forbidden'
+ */
+adminRouter.get('/venue-quality', protectAdmin, getAdminVenueQuality);
 
 /**
  * @openapi

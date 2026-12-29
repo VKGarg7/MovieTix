@@ -26,6 +26,8 @@ import { redeemBingePassCredit, refundBingePassCredit } from './subscriptionCont
 import { isShowBingePassEligible } from '../utils/bingePassEligibility.js';
 import { debitWalletAtomic, refundWalletAtomic } from '../utils/walletPricing.js';
 import { isMovieAllowedForSubProfile } from '../utils/contentFilter.js';
+import { getSeatReleaseStatus } from '../utils/seatReleases.js';
+import { reverseFirstTimerBonusForBooking } from '../utils/firstTimerBonus.js';
 
 const MAX_SNACK_QUANTITY_PER_ITEM = 10;
 
@@ -61,12 +63,15 @@ const resolveSnacks = async (requestedSnacks, theaterId) => {
 
 
 export const MAX_SEATS_PER_BOOKING = 5;
+export const TICKET_PROTECTION_RATE = 0.08;
+const TICKET_PROTECTION_REVIEW_THRESHOLD = 3;
+const TICKET_PROTECTION_REVIEW_WINDOW = 10;
 
 
 export const runBookingCheckout = async ({
     userId, showId, selectedSeats, couponCode, requestedSnacks, redeemPoints, origin,
     skipSeatLock = false, extraBookingFields = {}, onSeatRollback, useBingePassCredit = false, giftCardCode,
-    walletSubProfileId,
+    walletSubProfileId, ticketProtection = false,
 }) => {
     const rollbackSeats = onSeatRollback || (seats => releaseSeatsAndNotifyWaitlist(showId, seats));
 
@@ -78,6 +83,10 @@ export const runBookingCheckout = async ({
     const seatCapacityByRow = buildSeatCapacityByRow(showForSeatCheck.screen);
     if (!selectedSeats.every(seat => isSeatValidForScreen(seat, seatCapacityByRow))) {
         throw new AppError('Invalid seat selection', 400, 'INVALID_SEATS');
+    }
+    const { lockedSeats } = getSeatReleaseStatus(showForSeatCheck);
+    if (selectedSeats.some(seat => lockedSeats.includes(seat))) {
+        throw new AppError('One or more selected seats have not been released yet', 409, 'SEATS_NOT_RELEASED');
     }
 
     const { theaterId, timezone: theaterTimezone } = resolveTheaterContext(showForSeatCheck);
@@ -116,6 +125,9 @@ export const runBookingCheckout = async ({
     });
 
     const originalAmount = computedSeatPrice * selectedSeats.length;
+    const ticketProtectionFeeAmount = ticketProtection
+        ? Math.round(originalAmount * TICKET_PROTECTION_RATE * 100) / 100
+        : 0;
     let finalAmount = originalAmount;
     let discountAmount = 0;
     let redeemedCoupon = null;
@@ -172,7 +184,7 @@ export const runBookingCheckout = async ({
     const booking = await Booking.create({
         user: userId,
         show: showId,
-        amount: finalAmount + snacksAmount,
+        amount: finalAmount + snacksAmount + ticketProtectionFeeAmount,
         originalAmount,
         couponCode: redeemedCoupon ? redeemedCoupon.code : null,
         discountAmount,
@@ -181,6 +193,10 @@ export const runBookingCheckout = async ({
         snacksAmount,
         bingePassCreditUsed: useBingePassCredit,
         bingePassCreditAmount,
+        ticketProtection: {
+            purchased: ticketProtection,
+            feeAmount: ticketProtectionFeeAmount,
+        },
         ...extraBookingFields,
     })
 
@@ -226,7 +242,7 @@ export const runBookingCheckout = async ({
 
         booking.pointsRedeemed = redeemPoints;
         booking.pointsDiscountAmount = pointsDiscountAmount;
-        booking.amount = finalAmount + snacksAmount;
+        booking.amount = finalAmount + snacksAmount + ticketProtectionFeeAmount;
         await booking.save();
     }
 
@@ -253,11 +269,12 @@ export const runBookingCheckout = async ({
 
         booking.giftCardCode = redeemedGiftCardCode;
         booking.giftCardAmountUsed = giftCardAmountUsed;
-        booking.amount = finalAmount + snacksAmount;
+        booking.amount = finalAmount + snacksAmount + ticketProtectionFeeAmount;
         await booking.save();
     }
 
-    if ((useBingePassCredit || giftCardAmountUsed > 0) && finalAmount <= 0 && snacksAmount === 0) {
+    if ((useBingePassCredit || giftCardAmountUsed > 0) && finalAmount <= 0
+        && snacksAmount === 0 && ticketProtectionFeeAmount === 0) {
         booking.isPaid = true;
         booking.status = 'confirmed';
         booking.paymentLink = "";
@@ -272,7 +289,7 @@ export const runBookingCheckout = async ({
     }
 
     if (walletSubProfileId) {
-        const totalDue = finalAmount + snacksAmount;
+        const totalDue = finalAmount + snacksAmount + ticketProtectionFeeAmount;
         try {
             await debitWalletAtomic(walletSubProfileId, totalDue);
         } catch (error) {
@@ -296,6 +313,7 @@ export const runBookingCheckout = async ({
         booking.isPaid = true;
         booking.status = 'confirmed';
         booking.paymentLink = "";
+        booking.ticketProtection.feeCollected = ticketProtectionFeeAmount > 0;
         await booking.save();
 
         await inngest.send({
@@ -336,6 +354,17 @@ export const runBookingCheckout = async ({
                     unit_amount: Math.round(snack.price * 100),
                 },
                 quantity: snack.quantity,
+            });
+        }
+
+        if (ticketProtectionFeeAmount > 0) {
+            line_items.push({
+                price_data: {
+                    currency: 'usd',
+                    product_data: { name: 'Ticket Protection (non-refundable when used)' },
+                    unit_amount: Math.round(ticketProtectionFeeAmount * 100),
+                },
+                quantity: 1,
             });
         }
 
@@ -386,7 +415,10 @@ export const runBookingCheckout = async ({
 
 export const createBooking = asyncHandler(async(req , res)=> {
     const {userId} = req.auth();
-    const {showId , selectedSeats, couponCode, snacks: requestedSnacks, redeemPoints, useBingePassCredit, giftCardCode} = req.body;
+    const {
+        showId, selectedSeats, couponCode, snacks: requestedSnacks, redeemPoints,
+        useBingePassCredit, giftCardCode, ticketProtection = false,
+    } = req.body;
     const {origin} =  req.headers;
 
     if (!showId || !Array.isArray(selectedSeats) || selectedSeats.length === 0) {
@@ -400,6 +432,9 @@ export const createBooking = asyncHandler(async(req , res)=> {
     }
     if (useBingePassCredit !== undefined && typeof useBingePassCredit !== 'boolean') {
         throw new AppError('useBingePassCredit must be a boolean', 400, 'INVALID_INPUT');
+    }
+    if (typeof ticketProtection !== 'boolean') {
+        throw new AppError('ticketProtection must be a boolean', 400, 'INVALID_INPUT');
     }
 
     let walletSubProfileId;
@@ -424,7 +459,7 @@ export const createBooking = asyncHandler(async(req , res)=> {
 
     const { booking, session } = await runBookingCheckout({
         userId, showId, selectedSeats, couponCode, requestedSnacks, redeemPoints, origin, useBingePassCredit, giftCardCode,
-        walletSubProfileId, extraBookingFields,
+        walletSubProfileId, extraBookingFields, ticketProtection,
     });
 
     req.log.info({ bookingId: booking._id.toString(), showId, userId }, 'Booking created, checkout session started');
@@ -576,7 +611,18 @@ export const getBookingWalletLink = asyncHandler(async (req, res) => {
 });
 
 
-const cancelAndRefundBooking = async ({ req, res, booking, bookingId, userId, weatherRefund = false }) => {
+const countPriorProtectionClaims = async (userId, bookingId) => {
+    const recentBookings = await Booking.find({ user: userId, _id: { $ne: bookingId } })
+        .sort({ createdAt: -1 })
+        .limit(TICKET_PROTECTION_REVIEW_WINDOW - 1)
+        .select('ticketProtection.invokedAt');
+    const priorClaims = recentBookings.filter(item => item.ticketProtection?.invokedAt).length;
+    return priorClaims >= TICKET_PROTECTION_REVIEW_THRESHOLD - 1;
+};
+
+const cancelAndRefundBooking = async ({
+    req, res, booking, bookingId, userId, weatherRefund = false, ticketProtectionInvocation = null,
+}) => {
     if (booking.status === 'cancelled') {
         throw new AppError('Booking is already cancelled', 409, 'ALREADY_CANCELLED');
     }
@@ -591,7 +637,7 @@ const cancelAndRefundBooking = async ({ req, res, booking, bookingId, userId, we
     if (!show) {
         throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
     }
-    if (!weatherRefund) {
+    if (!weatherRefund && !ticketProtectionInvocation) {
         const cutoffHours = show.screen?.theater?.cancellationPolicy?.cutoffHoursBeforeShow ?? 2;
         const cutoffMs = cutoffHours * 60 * 60 * 1000;
         if (show.showDateTime.getTime() - Date.now() < cutoffMs) {
@@ -601,9 +647,27 @@ const cancelAndRefundBooking = async ({ req, res, booking, bookingId, userId, we
 
     const claimFilter = { _id: booking._id, user: userId, status: 'confirmed', isPaid: true };
     if (weatherRefund) claimFilter.weatherRescheduleEligible = true;
+    const claimUpdate = { $set: { status: 'pending-cancellation' } };
+    if (ticketProtectionInvocation) {
+        if (!booking.ticketProtection?.purchased || booking.ticketProtection.invokedAt) {
+            throw new AppError('Ticket protection has already been used or was not purchased', 409, 'TICKET_PROTECTION_UNAVAILABLE');
+        }
+        if (show.showDateTime.getTime() <= Date.now()) {
+            throw new AppError('Ticket protection must be used before showtime', 400, 'TICKET_PROTECTION_EXPIRED');
+        }
+
+        const reviewFlag = await countPriorProtectionClaims(userId, booking._id);
+        claimFilter['ticketProtection.purchased'] = true;
+        claimFilter['ticketProtection.invokedAt'] = null;
+        claimUpdate.$set['ticketProtection.invokedAt'] = new Date();
+        claimUpdate.$set['ticketProtection.reason'] = ticketProtectionInvocation.reason;
+        claimUpdate.$set['ticketProtection.action'] = ticketProtectionInvocation.action;
+        claimUpdate.$set['ticketProtection.reviewFlag'] = reviewFlag;
+        claimUpdate.$set['ticketProtection.reviewFlaggedAt'] = reviewFlag ? new Date() : null;
+    }
     const claimedBooking = await Booking.findOneAndUpdate(
         claimFilter,
-        { $set: { status: 'pending-cancellation' } },
+        claimUpdate,
         { new: true }
     );
     if (!claimedBooking) {
@@ -618,23 +682,46 @@ const cancelAndRefundBooking = async ({ req, res, booking, bookingId, userId, we
             { $set: { status: 'cancelled' } }
         );
 
+        const protectionFeeRetained = Boolean(
+            booking.ticketProtection?.purchased
+            && (ticketProtectionInvocation || booking.ticketProtection.invokedAt)
+        );
         if (booking.bookedAsSubProfile) {
-            await refundWalletAtomic(booking.bookedAsSubProfile, booking.amount);
+            const refundAmount = protectionFeeRetained
+                ? Math.max(0, booking.amount - (booking.ticketProtection?.feeAmount || 0))
+                : booking.amount;
+            await refundWalletAtomic(booking.bookedAsSubProfile, refundAmount);
         } else if (booking.paymentIntentId) {
             const stripeInstance = new stripe(process.env.STRIPE_SECRET_KEY);
-            await stripeInstance.refunds.create({ payment_intent: booking.paymentIntentId });
+            const refund = { payment_intent: booking.paymentIntentId };
+            if (protectionFeeRetained) {
+                const refundAmount = Math.round(Math.max(
+                    0,
+                    booking.amount - (booking.ticketProtection?.feeAmount || 0)
+                ) * 100);
+                if (refundAmount > 0) {
+                    refund.amount = refundAmount;
+                }
+            }
+            if (!protectionFeeRetained || refund.amount > 0) {
+                await stripeInstance.refunds.create(refund);
+            }
         }
 
         booking.status = 'cancelled';
         booking.isPaid = false;
         booking.weatherRescheduleEligible = false;
         booking.weatherRescheduleReason = null;
+        if (booking.ticketProtection?.purchased && !booking.ticketProtection.invokedAt) {
+            booking.ticketProtection.feeRefunded = true;
+        }
         await booking.save();
 
         if (booking.couponCode) {
             await releaseCouponAtomic(booking.couponCode);
         }
         await reverseEarnedPoints(userId, bookingId);
+        await reverseFirstTimerBonusForBooking(bookingId);
         if (booking.pointsRedeemed > 0) {
             await refundRedeemedPoints(userId, bookingId);
         }
@@ -654,7 +741,9 @@ const cancelAndRefundBooking = async ({ req, res, booking, bookingId, userId, we
         req.log.info({ bookingId, userId }, 'Booking cancelled and refunded');
         res.json({
             success: true,
-            message: weatherRefund ? 'Weather refund initiated' : 'Booking cancelled and refund initiated',
+            message: ticketProtectionInvocation
+                ? 'Ticket protection refund initiated'
+                : weatherRefund ? 'Weather refund initiated' : 'Booking cancelled and refund initiated',
         });
     } catch (error) {
         req.log.error({ err: error, bookingId }, 'Cancellation/refund failed; re-occupying seats for manual review');
@@ -668,6 +757,213 @@ const cancelAndRefundBooking = async ({ req, res, booking, bookingId, userId, we
         throw error;
     }
 };
+
+const getRescheduleCandidatesForBooking = async (booking, currentShow) => {
+    const windowEnd = new Date(Date.now() + RESCHEDULE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const seatsNeeded = booking.bookedSeats.length;
+    const candidateShows = await Show.find({
+        movie: currentShow.movie,
+        showDateTime: { $gt: new Date(), $lte: windowEnd },
+        isCancelled: { $ne: true },
+        _id: { $ne: currentShow._id },
+    }).populate(SCREEN_WITH_THEATER);
+
+    return candidateShows
+        .map(show => {
+            const { availableSeatCount } = getSeatCapacityInfo(show);
+            return {
+                showId: show._id.toString(),
+                showDateTime: show.showDateTime,
+                theaterName: show.screen?.theater?.name,
+                screenName: show.screen?.name,
+                freeSeats: availableSeatCount,
+            };
+        })
+        .filter(candidate => candidate.freeSeats >= seatsNeeded)
+        .sort((a, b) => a.showDateTime - b.showDateTime);
+};
+
+export const getTicketProtectionRescheduleCandidates = asyncHandler(async (req, res) => {
+    const { userId } = req.auth();
+    const booking = await loadOwnedBooking(req.params.bookingId, userId);
+    if (!booking.isPaid || booking.status !== 'confirmed'
+        || !booking.ticketProtection?.purchased || booking.ticketProtection.invokedAt) {
+        throw new AppError('This booking is not eligible for ticket protection', 400, 'TICKET_PROTECTION_UNAVAILABLE');
+    }
+
+    const currentShow = await Show.findById(booking.show);
+    if (!currentShow) throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
+    if (currentShow.showDateTime.getTime() <= Date.now()) {
+        throw new AppError('Ticket protection must be used before showtime', 400, 'TICKET_PROTECTION_EXPIRED');
+    }
+
+    const candidates = await getRescheduleCandidatesForBooking(booking, currentShow);
+    res.json({ success: true, candidates, windowDays: RESCHEDULE_WINDOW_DAYS });
+});
+
+const invokeTicketProtectionReschedule = async ({ req, res, booking, bookingId, userId, reason, newShowId }) => {
+    if (typeof newShowId !== 'string' || !newShowId) {
+        throw new AppError('newShowId is required to reschedule', 400, 'INVALID_INPUT');
+    }
+    const currentShow = await Show.findById(booking.show);
+    if (!currentShow) throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
+    if (currentShow.showDateTime.getTime() <= Date.now()) {
+        throw new AppError('Ticket protection must be used before showtime', 400, 'TICKET_PROTECTION_EXPIRED');
+    }
+
+    const candidates = await getRescheduleCandidatesForBooking(booking, currentShow);
+    if (!candidates.some(candidate => candidate.showId === newShowId)) {
+        throw new AppError('Selected show is not a valid reschedule target', 400, 'INVALID_RESCHEDULE_TARGET');
+    }
+    const newShow = await Show.findById(newShowId).populate('screen');
+    if (!newShow) throw new AppError('Selected show is not a valid reschedule target', 400, 'INVALID_RESCHEDULE_TARGET');
+
+    const seatCapacityByRow = buildSeatCapacityByRow(newShow.screen);
+    const lockedSeatSet = new Set(getSeatReleaseStatus(newShow).lockedSeats);
+    const freeSeatLabels = [];
+    for (const [rowLabel, seatCount] of seatCapacityByRow) {
+        for (let seatNum = 1; seatNum <= seatCount; seatNum++) {
+            const seatId = `${rowLabel}${seatNum}`;
+            if (!newShow.occupiedSeats?.[seatId] && !lockedSeatSet.has(seatId)) freeSeatLabels.push(seatId);
+        }
+    }
+    const preferredSeats = booking.bookedSeats.filter(seat => freeSeatLabels.includes(seat));
+    const remainingNeeded = booking.bookedSeats.length - preferredSeats.length;
+    const chosenSeats = [
+        ...preferredSeats,
+        ...freeSeatLabels.filter(seat => !preferredSeats.includes(seat)).slice(0, remainingNeeded),
+    ];
+
+    if (chosenSeats.length < booking.bookedSeats.length) {
+        throw new AppError('Selected show no longer has enough free seats', 409, 'SEATS_UNAVAILABLE');
+    }
+
+    const reviewFlag = await countPriorProtectionClaims(userId, booking._id);
+    const originalShowId = booking.show;
+    const originalSeats = booking.bookedSeats;
+    const claim = await Booking.findOneAndUpdate(
+        {
+            _id: booking._id,
+            user: userId,
+            status: 'confirmed',
+            isPaid: true,
+            'ticketProtection.purchased': true,
+            'ticketProtection.invokedAt': null,
+        },
+        {
+            $set: {
+                status: 'pending-reschedule',
+                'ticketProtection.invokedAt': new Date(),
+                'ticketProtection.reason': reason,
+                'ticketProtection.action': 'reschedule',
+                'ticketProtection.reviewFlag': reviewFlag,
+                'ticketProtection.reviewFlaggedAt': reviewFlag ? new Date() : null,
+            },
+        },
+        { new: true }
+    );
+    if (!claim) {
+        throw new AppError('Ticket protection has already been used or is being processed', 409, 'TICKET_PROTECTION_UNAVAILABLE');
+    }
+
+    let claimedShow;
+    try {
+        claimedShow = await occupySeatsIfFree(newShowId, chosenSeats, userId);
+    } catch (error) {
+        await Booking.updateOne(
+            { _id: claim._id, status: 'pending-reschedule' },
+            {
+                $set: { status: 'confirmed' },
+                $unset: {
+                    'ticketProtection.invokedAt': '',
+                    'ticketProtection.reason': '',
+                    'ticketProtection.action': '',
+                    'ticketProtection.reviewFlag': '',
+                    'ticketProtection.reviewFlaggedAt': '',
+                },
+            }
+        );
+        throw error;
+    }
+    if (!claimedShow) {
+        await Booking.updateOne(
+            { _id: claim._id, status: 'pending-reschedule' },
+            {
+                $set: { status: 'confirmed' },
+                $unset: {
+                    'ticketProtection.invokedAt': '',
+                    'ticketProtection.reason': '',
+                    'ticketProtection.action': '',
+                    'ticketProtection.reviewFlag': '',
+                    'ticketProtection.reviewFlaggedAt': '',
+                },
+            }
+        );
+        throw new AppError('Selected seats are no longer available, please choose another show', 409, 'SEATS_UNAVAILABLE');
+    }
+
+    try {
+        await releaseSeatsAndNotifyWaitlist(originalShowId, originalSeats);
+        claim.weatherRescheduleEligible = false;
+        claim.weatherRescheduleReason = null;
+        claim.weatherRescheduledFrom = claim.show;
+        claim.weatherRescheduledAt = new Date();
+        claim.show = newShowId;
+        claim.bookedSeats = chosenSeats;
+        claim.status = 'confirmed';
+        await claim.save();
+        req.log.info({ bookingId, reason, fromShow: currentShow._id, toShow: newShowId }, 'Ticket protection reschedule completed');
+        res.json({ success: true, message: 'Booking rescheduled using ticket protection', booking: claim });
+    } catch (error) {
+        req.log.error({ err: error, bookingId }, 'Protected reschedule failed; restoring original seats and claim state');
+        await releaseSeatsAtomic(newShowId, chosenSeats);
+        await occupySeatsAtomic(originalShowId, originalSeats, userId);
+        await Booking.updateOne(
+            { _id: claim._id, status: 'pending-reschedule' },
+            {
+                $set: { status: 'confirmed' },
+                $unset: {
+                    'ticketProtection.invokedAt': '',
+                    'ticketProtection.reason': '',
+                    'ticketProtection.action': '',
+                    'ticketProtection.reviewFlag': '',
+                    'ticketProtection.reviewFlaggedAt': '',
+                },
+            }
+        );
+        throw error;
+    }
+};
+
+export const invokeTicketProtection = asyncHandler(async (req, res) => {
+    const { userId } = req.auth();
+    const { bookingId } = req.params;
+    const { action, reason, newShowId } = req.body;
+    const allowedReasons = ['illness', 'transit-failure', 'work-emergency', 'other'];
+
+    if (!['refund', 'reschedule'].includes(action) || !allowedReasons.includes(reason)) {
+        throw new AppError('Choose a valid protection action and reason', 400, 'INVALID_INPUT');
+    }
+
+    const booking = await loadOwnedBooking(bookingId, userId);
+    if (!booking.isPaid || booking.status !== 'confirmed'
+        || !booking.ticketProtection?.purchased || booking.ticketProtection.invokedAt) {
+        throw new AppError('This booking is not eligible for ticket protection', 400, 'TICKET_PROTECTION_UNAVAILABLE');
+    }
+
+    if (action === 'reschedule') {
+        return invokeTicketProtectionReschedule({ req, res, booking, bookingId, userId, reason, newShowId });
+    }
+
+    await cancelAndRefundBooking({
+        req,
+        res,
+        booking,
+        bookingId,
+        userId,
+        ticketProtectionInvocation: { reason, action },
+    });
+});
 
 export const cancelBooking = asyncHandler(async(req, res) => {
     const {userId} = req.auth();
@@ -707,30 +1003,8 @@ export const getRescheduleCandidates = asyncHandler(async (req, res) => {
         throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
     }
 
-    const now = new Date();
-    const windowEnd = new Date(now.getTime() + RESCHEDULE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const candidates = await getRescheduleCandidatesForBooking(booking, currentShow);
     const seatsNeeded = booking.bookedSeats.length;
-
-    const candidateShows = await Show.find({
-        movie: currentShow.movie,
-        showDateTime: { $gt: now, $lte: windowEnd },
-        isCancelled: { $ne: true },
-        _id: { $ne: currentShow._id },
-    }).populate(SCREEN_WITH_THEATER);
-
-    const candidates = candidateShows
-        .map(show => {
-            const { occupiedCount, totalCapacity } = getSeatCapacityInfo(show);
-            return {
-                showId: show._id.toString(),
-                showDateTime: show.showDateTime,
-                theaterName: show.screen?.theater?.name,
-                screenName: show.screen?.name,
-                freeSeats: totalCapacity - occupiedCount,
-            };
-        })
-        .filter(candidate => candidate.freeSeats >= seatsNeeded)
-        .sort((a, b) => a.showDateTime - b.showDateTime);
 
     req.log.info({ bookingId, candidateCount: candidates.length }, 'Weather reschedule candidates fetched');
 
@@ -781,11 +1055,12 @@ export const executeReschedule = asyncHandler(async (req, res) => {
     }
 
     const seatCapacityByRow = buildSeatCapacityByRow(newShow.screen);
+    const lockedSeatSet = new Set(getSeatReleaseStatus(newShow).lockedSeats);
     const freeSeatLabels = [];
     for (const [rowLabel, seatCount] of seatCapacityByRow) {
         for (let seatNum = 1; seatNum <= seatCount; seatNum++) {
             const seatId = `${rowLabel}${seatNum}`;
-            if (!newShow.occupiedSeats?.[seatId]) freeSeatLabels.push(seatId);
+            if (!newShow.occupiedSeats?.[seatId] && !lockedSeatSet.has(seatId)) freeSeatLabels.push(seatId);
         }
     }
 
@@ -828,14 +1103,23 @@ export const executeReschedule = asyncHandler(async (req, res) => {
 
 export const getOccupiedSeats = asyncHandler(async(req, res) => {
     const {showId} = req.params;
-    const showData = await Show.findById(showId)
+    const showData = await Show.findById(showId).populate('screen');
 
     if (!showData || showData.isCancelled) {
         throw new AppError('Show not found', 404, 'SHOW_NOT_FOUND');
     }
 
     const occupiedSeats = Object.keys(showData.occupiedSeats)
+    const releaseStatus = getSeatReleaseStatus(showData);
 
     req.log.debug({ showId, occupiedCount: occupiedSeats.length }, 'Seat availability polled');
-    res.json({success: true, occupiedSeats})
+    res.json({
+        success: true,
+        occupiedSeats,
+        lockedSeats: releaseStatus.lockedSeats,
+        releaseSchedule: showData.releaseSchedule || [],
+        releasedSeatCount: releaseStatus.releasedSeatCount,
+        lockedSeatCount: releaseStatus.lockedSeatCount,
+        nextReleaseAt: releaseStatus.nextReleaseAt,
+    })
 });

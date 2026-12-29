@@ -4,6 +4,7 @@ import { inngest } from '../inngest/index.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import AppError from '../utils/AppError.js';
 import { getSeatCapacityInfo } from '../utils/seatOperations.js';
+import { getSeatReleaseStatus } from '../utils/seatReleases.js';
 import { SCREEN_WITH_THEATER } from '../utils/theaterScope.js';
 import { findParticipantByName } from '../utils/participants.js';
 import { createGroupBookingForShow } from './groupBookingController.js';
@@ -35,7 +36,7 @@ const countVotes = invitees => invitees.reduce((counts, invitee) => {
 const isCandidateStillAvailable = async (showId) => {
     const show = await Show.findById(showId).populate(SCREEN_WITH_THEATER);
     if (!show || show.isCancelled) return false;
-    return !getSeatCapacityInfo(show).isSoldOut;
+    return getSeatCapacityInfo(show).availableSeatCount > 0;
 };
 
 export const createShowtimePoll = asyncHandler(async (req, res) => {
@@ -179,9 +180,10 @@ const tryAutoClose = async (pollId, origin, log) => {
 
 const closePollWithWinner = async (poll, winningShowId, origin, log) => {
     const winningShow = await Show.findById(winningShowId).populate(SCREEN_WITH_THEATER);
+    const lockedSeats = new Set(getSeatReleaseStatus(winningShow).lockedSeats);
     const availableSeats = winningShow.screen.rows
         .flatMap(row => Array.from({ length: row.seatCount }, (_, i) => `${row.label}${i + 1}`))
-        .filter(seat => !winningShow.occupiedSeats[seat]);
+        .filter(seat => !winningShow.occupiedSeats[seat] && !lockedSeats.has(seat));
 
     const votedCount = poll.invitees.filter(i => i.votedFor === winningShowId).length || poll.invitees.length;
     const blockSize = Math.max(1, Math.min(votedCount, availableSeats.length));

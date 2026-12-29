@@ -12,7 +12,7 @@ const userRouter = express.Router();
  *     tags: [User]
  *     security:
  *       - bearerAuth: []
- *     description: "Auth: signed-in user."
+ *     description: "Auth: signed-in user. Completed bookings include venueRating when the user has submitted venue feedback."
  *     parameters:
  *       - in: query
  *         name: category

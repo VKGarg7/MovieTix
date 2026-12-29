@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { assets } from "../assets/assets";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Loading from "../components/Loading";
 import isoTimeFormat from "../lib/isoTimeFormat";
 import { ArrowRightIcon, ClockIcon } from "lucide-react";
@@ -15,6 +15,8 @@ const MAX_GROUP_BLOCK_SIZE = 30;
 const GroupBookingCreate = () => {
   const { id, date } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const initialCrew = Array.isArray(location.state?.usualCrew) ? location.state.usualCrew : [];
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [selectedTime, setSelectedTime] = useState(null);
   const [show, setShow] = useState(null);
@@ -22,6 +24,9 @@ const GroupBookingCreate = () => {
   const [expiresInHours, setExpiresInHours] = useState(24);
   const [organizerNote, setOrganizerNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [usualCrew, setUsualCrew] = useState(initialCrew);
+  const [selectedInviteeIds, setSelectedInviteeIds] = useState(() => initialCrew.map((person) => person.userId));
+  const [crewLoading, setCrewLoading] = useState(false);
 
   const { axios, getToken, user, selectedTheater, fetchShowDetails } = useAppContext();
 
@@ -59,6 +64,9 @@ const GroupBookingCreate = () => {
     if (!user) return toast.error("Please login to start a watch party");
     if (!selectedTime || !selectedSeats.length)
       return toast.error("Please select a time and seats to reserve");
+    if (selectedInviteeIds.length > selectedSeats.length) {
+      return toast.error("Reserve at least one seat for each selected crew invitee");
+    }
 
     setSubmitting(true);
     try {
@@ -69,11 +77,19 @@ const GroupBookingCreate = () => {
           seatBlock: selectedSeats,
           expiresInHours,
           organizerNote,
+          inviteeUserIds: selectedInviteeIds,
         },
         { headers: { Authorization: `Bearer ${await getToken()}` } }
       );
 
       if (data.success) {
+        if (selectedInviteeIds.length > 0) {
+          if (data.invitationsQueued === false) {
+            toast.error("Group booking created, but invites couldn't be queued. Share the link manually.");
+          } else {
+            toast.success(`Invites queued for ${selectedInviteeIds.length} crew member${selectedInviteeIds.length === 1 ? "" : "s"}`);
+          }
+        }
         navigate(`/group-booking/${data.groupId}/manage`);
       } else {
         toast.error(data.message);
@@ -84,10 +100,39 @@ const GroupBookingCreate = () => {
     setSubmitting(false);
   };
 
+  const loadUsualCrew = async () => {
+    if (!user || initialCrew.length > 0) return;
+    setCrewLoading(true);
+    try {
+      const { data } = await axios.get("/api/group-booking/usual-crew", {
+        headers: { Authorization: `Bearer ${await getToken()}` },
+      });
+      if (data.success) {
+        setUsualCrew(data.crew);
+        setSelectedInviteeIds(data.crew.map((person) => person.userId));
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Couldn't load your usual crew");
+    } finally {
+      setCrewLoading(false);
+    }
+  };
+
+  const toggleInvitee = (userId) => {
+    setSelectedInviteeIds((current) => current.includes(userId)
+      ? current.filter((id) => id !== userId)
+      : [...current, userId]);
+  };
+
   useEffect(() => {
     getShow();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    loadUsualCrew();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   useEffect(() => {
     if (selectedTime) getOccupiedSeats();
@@ -120,6 +165,34 @@ const GroupBookingCreate = () => {
         <p className="text-gray-400 text-sm mb-4 text-center max-w-md">
           Reserve a block of seats and share the link — each friend claims and pays for their own seats.
         </p>
+        {user && (crewLoading ? (
+          <p className="text-xs text-gray-500 mb-4">Checking for your usual crew...</p>
+        ) : usualCrew.length > 0 && (
+          <div className="w-full max-w-lg rounded-xl border border-nebula-cyan/20 bg-nebula-cyan/[0.04] p-4 mb-5">
+            <p className="text-sm font-medium mb-1">Invite your usual crew</p>
+            <p className="text-xs text-gray-500 mb-3">
+              Selected people will receive the claim link by email. Edit the list before creating the booking.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {usualCrew.map((person) => (
+                <label
+                  key={person.userId}
+                  className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-gray-200 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedInviteeIds.includes(person.userId)}
+                    onChange={() => toggleInvitee(person.userId)}
+                    className="accent-primary"
+                  />
+                  {person.image && <img src={person.image} alt="" className="w-5 h-5 rounded-full object-cover" />}
+                  <span>{person.name}</span>
+                  <span className="text-gray-500">{person.sharedBookingCount} shared</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
         <img src={assets.screenImage} alt="screen" />
         <p className="text-gray-400 text-sm mb-6">SCREEN SIDE</p>
 

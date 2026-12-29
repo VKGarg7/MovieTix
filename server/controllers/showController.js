@@ -25,6 +25,8 @@ import { computeDivergenceBadge } from '../utils/divergenceBadge.js';
 import { qualifiesForFlashSeats, FLASH_SEATS_WINDOW_HOURS } from '../utils/flashSeats.js';
 import { loadVerifiedSubProfile } from '../middleware/actingProfile.js';
 import { isMovieAllowedForSubProfile } from '../utils/contentFilter.js';
+import { getSeatReleaseStatus, validateReleaseSchedule } from '../utils/seatReleases.js';
+import SingAlongVote from '../models/SingAlongVote.js';
 
 
 export const getNowPlayingMovies = asyncHandler(async (req, res) => {
@@ -150,6 +152,7 @@ export const addShow = asyncHandler(async (req, res) => {
     const {
         movieId, screenId, showsInput, showPrice, isMysteryMovie, mysteryRevealAt, isRelaxedScreening, accommodations,
         isLiveEvent, liveEventId, simulcastStartTime, combinedRuntimeMinutes,
+        releaseSchedule, isSingAlong, singAlongVoteId,
     } = req.body;
 
     if (!movieId || !screenId || !Array.isArray(showsInput) || showsInput.length === 0) {
@@ -163,6 +166,7 @@ export const addShow = asyncHandler(async (req, res) => {
     }
     const validAccommodations = validateAccommodations(accommodations);
     const liveEventFields = validateLiveEventFields({ isLiveEvent, liveEventId, simulcastStartTime, combinedRuntimeMinutes });
+    const validatedReleaseSchedule = validateReleaseSchedule(releaseSchedule);
 
     const screen = await Screen.findById(screenId).populate('theater');
     if (!screen) {
@@ -170,6 +174,16 @@ export const addShow = asyncHandler(async (req, res) => {
     }
 
     assertScreenBelongsToTheater(screen, req.adminContext);
+
+    if (isSingAlong !== undefined && typeof isSingAlong !== 'boolean') {
+        throw new AppError('isSingAlong must be a boolean', 400, 'INVALID_INPUT');
+    }
+    if (isSingAlong && !mongoose.Types.ObjectId.isValid(singAlongVoteId)) {
+        throw new AppError('A sing-along show must reference an approved vote', 400, 'INVALID_SING_ALONG_VOTE');
+    }
+    if (!isSingAlong && singAlongVoteId) {
+        throw new AppError('singAlongVoteId can only be used for a sing-along show', 400, 'INVALID_SING_ALONG_VOTE');
+    }
 
     const theaterTimezone = screen.theater.timezone;
 
@@ -202,6 +216,18 @@ export const addShow = asyncHandler(async (req, res) => {
         movie = await Movie.create(movieDetails);
     }
 
+    if (isSingAlong) {
+        const approvedVote = await SingAlongVote.findOne({
+            _id: singAlongVoteId,
+            theaterId: screen.theater._id,
+            status: 'approved',
+            selectedMovieId: movieId,
+        });
+        if (!approvedVote) {
+            throw new AppError('This movie and theater do not match an approved sing-along vote', 409, 'SING_ALONG_NOT_APPROVED');
+        }
+    }
+
     const isFirstShowForMovie = !(await Show.exists({ movie: movieId }));
 
     const showsToCreate = [];
@@ -227,18 +253,24 @@ export const addShow = asyncHandler(async (req, res) => {
                 req.log.warn({ showDate, time, theaterTimezone }, 'Invalid show date/time, skipping');
                 return;
             }
+            if (validatedReleaseSchedule.some(wave => wave.releasesAt >= showDateTime)) {
+                throw new AppError('Every release wave must occur before the showtime', 400, 'INVALID_RELEASE_SCHEDULE');
+            }
 
             showsToCreate.push({
                 movie: movieId,
                 screen: screenId,
                 showDateTime,
                 showPrice,
+                releaseSchedule: validatedReleaseSchedule,
                 occupiedSeats: {},
                 isMysteryMovie: Boolean(isMysteryMovie),
                 mysteryRevealAt: mysteryRevealAt || 'onBooking',
                 isRelaxedScreening: Boolean(isRelaxedScreening),
                 accommodations: validAccommodations,
                 isLiveEvent: Boolean(isLiveEvent),
+                isSingAlong: Boolean(isSingAlong),
+                singAlongVoteId: isSingAlong ? singAlongVoteId : null,
                 ...liveEventFields,
             });
         });
@@ -247,6 +279,16 @@ export const addShow = asyncHandler(async (req, res) => {
     let insertedShows = [];
     if (showsToCreate.length > 0) {
         insertedShows = await Show.insertMany(showsToCreate);
+    }
+
+    if (isSingAlong && insertedShows.length > 0) {
+        const scheduledVote = await SingAlongVote.updateOne(
+            { _id: singAlongVoteId, status: 'approved' },
+            { $set: { status: 'scheduled' } }
+        );
+        if (scheduledVote.modifiedCount !== 1) {
+            req.log.warn({ singAlongVoteId, showIds: insertedShows.map(show => show._id) }, 'Sing-along vote was not marked scheduled');
+        }
     }
 
     if (isFirstShowForMovie && showsToCreate.length > 0) {
@@ -267,6 +309,7 @@ export const addShow = asyncHandler(async (req, res) => {
                     movieId,
                     screenId,
                     showPrice,
+                    releaseSchedule: validatedReleaseSchedule,
                     showsCreated: insertedShows.length,
                     showIds: insertedShows.map(s => s._id.toString()),
                     showDateTimes: insertedShows.map(s => s.showDateTime),
@@ -439,6 +482,7 @@ export const getShow = asyncHandler(async (req, res) => {
         }
 
         const { occupiedCount, totalCapacity, isSoldOut } = getSeatCapacityInfo(show);
+        const releaseStatus = getSeatReleaseStatus(show);
         if (!show.isMysteryMovie) allShownMysteryUnrevealed = false;
 
         dateTime[date].push({
@@ -449,12 +493,18 @@ export const getShow = asyncHandler(async (req, res) => {
             computedPrice,
             occupiedCount,
             totalCapacity,
+            availableSeatCount: Math.max(0, releaseStatus.releasedSeatCount - occupiedCount),
             isSoldOut,
+            releasedSeatCount: releaseStatus.releasedSeatCount,
+            lockedSeatCount: releaseStatus.lockedSeatCount,
+            nextReleaseAt: releaseStatus.nextReleaseAt,
+            releaseSchedule: show.releaseSchedule || [],
             isMysteryMovie: show.isMysteryMovie,
             mysteryRevealAt: show.mysteryRevealAt,
             isRelaxedScreening: show.isRelaxedScreening,
             accommodations: show.accommodations || [],
             isLiveEvent: show.isLiveEvent,
+            isSingAlong: show.isSingAlong,
             simulcastStartTime: show.simulcastStartTime,
             combinedRuntimeMinutes: show.combinedRuntimeMinutes,
         })
@@ -568,6 +618,7 @@ const buildOccupancyPulse = async (theaterId) => {
                 original_language: '$movieDoc.original_language',
                 runtime: '$movieDoc.runtime',
                 vote_average: '$movieDoc.vote_average',
+                isSingAlong: 1,
                 screenName: '$screenDoc.name',
                 theaterId: '$screenDoc.theater',
                 theaterName: '$theaterDoc.name',
@@ -585,6 +636,7 @@ const buildOccupancyPulse = async (theaterId) => {
                 original_language: 1,
                 runtime: 1,
                 vote_average: 1,
+                isSingAlong: 1,
                 screenName: 1,
                 theaterId: 1,
                 theaterName: 1,

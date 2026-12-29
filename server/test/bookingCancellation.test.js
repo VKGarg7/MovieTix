@@ -11,13 +11,15 @@ vi.mock('stripe', () => {
     return { default: MockStripe };
 });
 
-let Show, Booking, cancelBooking;
+let Show, Booking, SubProfile, getCurrentSpendPeriod, cancelBooking, invokeTicketProtection;
 
 beforeAll(async () => {
     await startTestDb();
     ({ default: Show } = await import('../models/Show.js'));
     ({ default: Booking } = await import('../models/Booking.js'));
-    ({ cancelBooking } = await import('../controllers/bookingController.js'));
+    ({ default: SubProfile } = await import('../models/SubProfile.js'));
+    ({ getCurrentSpendPeriod } = await import('../utils/walletPricing.js'));
+    ({ cancelBooking, invokeTicketProtection } = await import('../controllers/bookingController.js'));
 });
 
 afterAll(async () => {
@@ -162,5 +164,168 @@ describe('cancelBooking', () => {
 
         expect(result.statusCode).toBe(400);
         expect(result.body.code).toBe('CANCELLATION_WINDOW_PASSED');
+    });
+
+    it('refunds the protected ticket amount before showtime while retaining the fee', async () => {
+        refundsCreate.mockResolvedValue({ id: 're_protected' });
+        const { show, booking } = await createPaidBooking({
+            showOverrides: { showDateTime: new Date(Date.now() + 30 * 60 * 1000) },
+            bookingOverrides: {
+                amount: 216,
+                ticketProtection: { purchased: true, feeAmount: 16, feeCollected: true },
+            },
+        });
+
+        const result = await invokeController(invokeTicketProtection, createMockReq({
+            userId: 'user-a',
+            params: { bookingId: booking._id.toString() },
+            body: { action: 'refund', reason: 'illness' },
+        }));
+
+        expect(result.statusCode).toBe(200);
+        expect(refundsCreate).toHaveBeenCalledWith({ payment_intent: 'pi_test_123', amount: 20000 });
+        const updatedBooking = await Booking.findById(booking._id);
+        expect(updatedBooking.status).toBe('cancelled');
+        expect(updatedBooking.ticketProtection).toMatchObject({
+            purchased: true,
+            feeAmount: 16,
+            feeRefunded: false,
+            action: 'refund',
+            reason: 'illness',
+            reviewFlag: false,
+        });
+        expect(Object.keys((await Show.findById(show._id)).occupiedSeats)).not.toContain('A1');
+    });
+
+    it('does not request an invalid zero-amount Stripe refund when only the protection fee was paid', async () => {
+        const { booking } = await createPaidBooking({
+            showOverrides: { showDateTime: new Date(Date.now() + 30 * 60 * 1000) },
+            bookingOverrides: {
+                amount: 16,
+                ticketProtection: { purchased: true, feeAmount: 16, feeCollected: true },
+            },
+        });
+
+        const result = await invokeController(invokeTicketProtection, createMockReq({
+            userId: 'user-a',
+            params: { bookingId: booking._id.toString() },
+            body: { action: 'refund', reason: 'other' },
+        }));
+
+        expect(result.statusCode).toBe(200);
+        expect(refundsCreate).not.toHaveBeenCalled();
+        expect((await Booking.findById(booking._id)).status).toBe('cancelled');
+    });
+
+    it('keeps the protection fee in the sub-profile wallet after a protected refund', async () => {
+        const profile = await SubProfile.create({
+            parentUserId: 'user-a',
+            name: 'Teen',
+            walletBalance: 0,
+            monthlySpendAmount: 216,
+            monthlySpendPeriod: getCurrentSpendPeriod(),
+        });
+        const { booking } = await createPaidBooking({
+            showOverrides: { showDateTime: new Date(Date.now() + 30 * 60 * 1000) },
+            bookingOverrides: {
+                amount: 216,
+                paymentIntentId: undefined,
+                bookedAsSubProfile: profile._id,
+                ticketProtection: { purchased: true, feeAmount: 16, feeCollected: true },
+            },
+        });
+
+        const result = await invokeController(invokeTicketProtection, createMockReq({
+            userId: 'user-a',
+            params: { bookingId: booking._id.toString() },
+            body: { action: 'refund', reason: 'work-emergency' },
+        }));
+
+        expect(result.statusCode).toBe(200);
+        const updatedProfile = await SubProfile.findById(profile._id);
+        expect(updatedProfile.walletBalance).toBe(200);
+        expect(updatedProfile.monthlySpendAmount).toBe(16);
+        expect(refundsCreate).not.toHaveBeenCalled();
+    });
+
+    it('refunds the protection fee on an ordinary cancellation before it is invoked', async () => {
+        refundsCreate.mockResolvedValue({ id: 're_regular' });
+        const { booking } = await createPaidBooking({
+            bookingOverrides: {
+                amount: 216,
+                ticketProtection: { purchased: true, feeAmount: 16, feeCollected: true },
+            },
+        });
+
+        const result = await invokeController(cancelBooking, cancelReq({
+            userId: 'user-a',
+            bookingId: booking._id.toString(),
+        }));
+
+        expect(result.statusCode).toBe(200);
+        expect(refundsCreate).toHaveBeenCalledWith({ payment_intent: 'pi_test_123' });
+        expect((await Booking.findById(booking._id)).ticketProtection.feeRefunded).toBe(true);
+    });
+
+    it('reschedules a protected booking and soft-flags the third invocation in the last ten bookings', async () => {
+        const { screen, movie, booking } = await createPaidBooking({
+            showOverrides: { showDateTime: new Date(Date.now() + 30 * 60 * 1000) },
+            bookingOverrides: {
+                amount: 216,
+                ticketProtection: { purchased: true, feeAmount: 16, feeCollected: true },
+            },
+        });
+        const invokedAt = new Date(Date.now() - 60 * 60 * 1000);
+        await Booking.create([
+            {
+                user: 'user-a',
+                show: booking.show,
+                amount: 100,
+                bookedSeats: ['A2'],
+                status: 'cancelled',
+                ticketProtection: { purchased: true, feeAmount: 8, feeCollected: true, invokedAt, action: 'refund' },
+            },
+            {
+                user: 'user-a',
+                show: booking.show,
+                amount: 100,
+                bookedSeats: ['A3'],
+                status: 'confirmed',
+                isPaid: true,
+                ticketProtection: { purchased: true, feeAmount: 8, feeCollected: true, invokedAt, action: 'reschedule' },
+            },
+        ]);
+        const targetShow = await createTestShow(movie._id, screen._id, {
+            showDateTime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+        });
+
+        const result = await invokeController(invokeTicketProtection, createMockReq({
+            userId: 'user-a',
+            params: { bookingId: booking._id.toString() },
+            body: { action: 'reschedule', reason: 'transit-failure', newShowId: targetShow._id.toString() },
+        }));
+
+        expect(result.statusCode).toBe(200);
+        const updatedBooking = await Booking.findById(booking._id);
+        expect(updatedBooking.show).toBe(targetShow._id.toString());
+        expect(updatedBooking.status).toBe('confirmed');
+        expect(updatedBooking.ticketProtection).toMatchObject({
+            purchased: true,
+            feeAmount: 16,
+            feeRefunded: false,
+            action: 'reschedule',
+            reason: 'transit-failure',
+            reviewFlag: true,
+        });
+        expect(updatedBooking.ticketProtection.reviewFlaggedAt).toBeTruthy();
+        expect(Object.keys((await Show.findById(booking.show)).occupiedSeats)).not.toContain('A1');
+
+        const cancelResult = await invokeController(cancelBooking, cancelReq({
+            userId: 'user-a',
+            bookingId: booking._id.toString(),
+        }));
+        expect(cancelResult.statusCode).toBe(200);
+        expect(refundsCreate).toHaveBeenCalledWith({ payment_intent: 'pi_test_123', amount: 20000 });
+        expect((await Booking.findById(booking._id)).ticketProtection.feeRefunded).toBe(false);
     });
 });

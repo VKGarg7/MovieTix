@@ -11,6 +11,8 @@ import StepHeader from "../../components/cinematic/StepHeader";
 import StepNav from "../../components/cinematic/StepNav";
 import { findBestAvailableSeats } from "../../lib/bestAvailableSeats";
 import { getSeatTypeMeta } from "../../lib/seatTypeMeta";
+import useSeatReleaseStatus from "../../hooks/useSeatReleaseStatus";
+import SeatReleaseNotice from "../../components/SeatReleaseNotice";
 
 const MAX_SEATS_PER_BOOKING = 5;
 const ZOOM_LEVELS = [0.8, 1, 1.2, 1.4];
@@ -27,6 +29,9 @@ const SeatStep = () => {
   const [auction, setAuction] = useState(null);
   const [bidInput, setBidInput] = useState('');
   const [bidLoading, setBidLoading] = useState(false);
+  const rows = state.time?.screen?.rows || [];
+  const releaseStatus = useSeatReleaseStatus(state.time?.releaseSchedule, rows);
+  const unavailableSeats = [...state.occupiedSeats, ...releaseStatus.lockedSeats];
 
   useEffect(() => {
     const load = async () => {
@@ -91,6 +96,9 @@ const SeatStep = () => {
     if (state.occupiedSeats.includes(seatId)) {
       return toast("This seat is already occupied");
     }
+    if (releaseStatus.lockedSeats.includes(seatId)) {
+      return toast("This seat is reserved for a later ticket drop");
+    }
     if (auction && seatId === auction.seatId) {
       return toast("This seat is up for silent auction — place a bid below instead");
     }
@@ -103,8 +111,7 @@ const SeatStep = () => {
   };
 
   const handleFindBestSeats = () => {
-    const rows = state.time.screen?.rows || [];
-    const { seats, isFullMatch } = findBestAvailableSeats(rows, bestSeatCount, state.occupiedSeats);
+    const { seats, isFullMatch } = findBestAvailableSeats(rows, bestSeatCount, unavailableSeats);
 
     if (seats.length === 0) {
       return toast.error("No available seats found for this showtime");
@@ -118,7 +125,6 @@ const SeatStep = () => {
     }
   };
 
-  const rows = state.time?.screen?.rows || [];
   const hoveredRow = hoveredSeat ? rows.find((r) => r.label === hoveredSeat[0]) : null;
   const hoveredMeta = hoveredRow ? getSeatTypeMeta(hoveredRow.seatType) : null;
   const pricePerSeat = state.time?.computedPrice ?? state.time?.showPrice ?? 0;
@@ -181,6 +187,14 @@ const SeatStep = () => {
         </AnimatePresence>
       </div>
 
+      <SeatReleaseNotice
+        releaseSchedule={state.time?.releaseSchedule}
+        lockedSeatCount={releaseStatus.lockedSeatCount}
+        nextReleaseAt={releaseStatus.nextReleaseAt}
+        nextWavePercentage={releaseStatus.nextWavePercentage}
+        now={releaseStatus.now}
+      />
+
       <div className="relative mt-4 w-full min-w-0 max-w-full">
         <SeatGrid
           rows={rows}
@@ -189,13 +203,14 @@ const SeatStep = () => {
           seatState={(seatId) => ({
             selected: state.selectedSeats.includes(seatId),
             disabled: state.occupiedSeats.includes(seatId) || seatId === auction?.seatId,
+            locked: releaseStatus.lockedSeats.includes(seatId),
             extraClass: seatId === auction?.seatId ? "ring-2 ring-amber-400 animate-pulse" : undefined,
           })}
           onSeatPreview={(seatId) => setHoveredSeat(seatId)}
         />
 
         <AnimatePresence>
-          {hoveredSeat && hoveredMeta && !state.occupiedSeats.includes(hoveredSeat) && (
+          {hoveredSeat && hoveredMeta && !unavailableSeats.includes(hoveredSeat) && (
             <motion.div
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}

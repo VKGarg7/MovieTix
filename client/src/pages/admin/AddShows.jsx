@@ -17,6 +17,8 @@ import PricingPanel from "../../components/admin/addshow/PricingPanel";
 import MysteryMovieConfigCard from "../../components/admin/addshow/MysteryMovieConfigCard";
 import RelaxedScreeningConfigCard from "../../components/admin/addshow/RelaxedScreeningConfigCard";
 import LiveEventConfigCard from "../../components/admin/addshow/LiveEventConfigCard";
+import ReleaseScheduleConfigCard from "../../components/admin/addshow/ReleaseScheduleConfigCard";
+import SingAlongConfigCard from "../../components/admin/addshow/SingAlongConfigCard";
 import ValidationChecklist from "../../components/admin/addshow/ValidationChecklist";
 import LiveSummaryCard from "../../components/admin/addshow/LiveSummaryCard";
 import AddShowActionBar from "../../components/admin/addshow/AddShowActionBar";
@@ -27,6 +29,20 @@ const nextDateForDayOfWeek = (dayOfWeek) => {
   const diff = (dayOfWeek - date.getDay() + 7) % 7;
   date.setDate(date.getDate() + diff);
   return date.toISOString().slice(0, 10);
+};
+
+const asLocalDateTimeInput = (date) => {
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return localDate.toISOString().slice(0, 16);
+};
+
+const createDefaultReleaseSchedule = () => {
+  const now = Date.now();
+  return [
+    { percentage: 30, releasesAt: asLocalDateTimeInput(new Date(now)) },
+    { percentage: 30, releasesAt: asLocalDateTimeInput(new Date(now + 60 * 60 * 1000)) },
+    { percentage: 40, releasesAt: asLocalDateTimeInput(new Date(now + 6 * 60 * 60 * 1000)) },
+  ];
 };
 
 const AddShows = () => {
@@ -51,6 +67,9 @@ const AddShows = () => {
   const [liveEventId, setLiveEventId] = useState("");
   const [simulcastStartTime, setSimulcastStartTime] = useState("");
   const [combinedRuntimeMinutes, setCombinedRuntimeMinutes] = useState("");
+  const [stagedReleaseEnabled, setStagedReleaseEnabled] = useState(false);
+  const [releaseSchedule, setReleaseSchedule] = useState([]);
+  const [singAlongVoteId, setSingAlongVoteId] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
 
   const [theaters, setTheaters] = useState([]);
@@ -115,6 +134,9 @@ const AddShows = () => {
     setMysteryRevealAt("onBooking");
     setIsRelaxedScreening(false);
     setAccommodations([]);
+    setStagedReleaseEnabled(false);
+    setReleaseSchedule([]);
+    setSingAlongVoteId("");
     if (!keepLiveEvent) {
       setIsLiveEvent(false);
       setLiveEventId("");
@@ -140,6 +162,25 @@ const AddShows = () => {
         return;
       }
 
+      let releaseSchedulePayload = [];
+      if (stagedReleaseEnabled) {
+        const totalPercentage = releaseSchedule.reduce((sum, wave) => sum + Number(wave.percentage), 0);
+        const releaseTimes = releaseSchedule.map((wave) => new Date(wave.releasesAt).getTime());
+        if (
+          releaseSchedule.length < 2 ||
+          totalPercentage !== 100 ||
+          releaseSchedule.some((wave, index) => !Number.isInteger(Number(wave.percentage)) || Number(wave.percentage) < 1 || !Number.isFinite(releaseTimes[index]) || (index > 0 && releaseTimes[index] <= releaseTimes[index - 1]))
+        ) {
+          toast.error("Set at least two waves totaling 100%, with valid increasing release times");
+          setAddingShow(false);
+          return;
+        }
+        releaseSchedulePayload = releaseSchedule.map((wave) => ({
+          percentage: Number(wave.percentage),
+          releasesAt: new Date(wave.releasesAt).toISOString(),
+        }));
+      }
+
       const payload = {
         movieId: selectedMovie,
         screenId: selectedScreen,
@@ -150,9 +191,12 @@ const AddShows = () => {
         isRelaxedScreening,
         accommodations,
         isLiveEvent,
+        isSingAlong: Boolean(singAlongVoteId),
+        singAlongVoteId: singAlongVoteId || undefined,
         liveEventId: liveEventId || undefined,
         simulcastStartTime: isLiveEvent ? new Date(simulcastStartTime).toISOString() : undefined,
         combinedRuntimeMinutes: combinedRuntimeMinutes ? Number(combinedRuntimeMinutes) : undefined,
+        releaseSchedule: releaseSchedulePayload,
       };
 
       const { data } = await axios.post("/api/show/add", payload);
@@ -170,7 +214,7 @@ const AddShows = () => {
       }
     } catch (error) {
       console.error("Submission error:", error);
-      toast.error("An error occurred. Please try again.");
+      toast.error(error.response?.data?.message || "An error occurred. Please try again.");
     }
     setAddingShow(false);
   };
@@ -188,6 +232,8 @@ const AddShows = () => {
   const prefillAppliedRef = useRef(false);
   useEffect(() => {
     const movieId = searchParams.get("movieId");
+    const requestedTheaterId = searchParams.get("theaterId");
+    const requestedSingAlongVoteId = searchParams.get("singAlongVoteId");
     if (!user || !movieId || prefillAppliedRef.current) return;
     prefillAppliedRef.current = true;
 
@@ -200,6 +246,8 @@ const AddShows = () => {
           const movie = { ...data.movie, id: data.movie._id };
           setNowPlayingMovies((prev) => (prev.some((m) => m.id === movie.id) ? prev : [movie, ...prev]));
           setSelectedMovie(movie.id);
+          if (requestedTheaterId) setSelectedTheater(requestedTheaterId);
+          if (requestedSingAlongVoteId) setSingAlongVoteId(requestedSingAlongVoteId);
         }
       } catch (error) {
         console.error("Failed to prefill movie from suggestion:", error);
@@ -409,6 +457,8 @@ const AddShows = () => {
             onRevealChange={setMysteryRevealAt}
           />
 
+          <SingAlongConfigCard enabled={Boolean(singAlongVoteId)} movieTitle={selectedMovieObj?.title} />
+
           <RelaxedScreeningConfigCard
             isRelaxedScreening={isRelaxedScreening}
             onToggle={setIsRelaxedScreening}
@@ -423,6 +473,16 @@ const AddShows = () => {
             onSimulcastStartTimeChange={setSimulcastStartTime}
             combinedRuntimeMinutes={combinedRuntimeMinutes}
             onCombinedRuntimeChange={setCombinedRuntimeMinutes}
+          />
+
+          <ReleaseScheduleConfigCard
+            enabled={stagedReleaseEnabled}
+            onToggle={(enabled) => {
+              setStagedReleaseEnabled(enabled);
+              if (enabled && releaseSchedule.length === 0) setReleaseSchedule(createDefaultReleaseSchedule());
+            }}
+            schedule={releaseSchedule}
+            onChange={setReleaseSchedule}
           />
 
           <AddShowActionBar

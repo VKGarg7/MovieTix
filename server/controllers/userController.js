@@ -6,6 +6,7 @@ import { clerkClient } from "@clerk/express";
 import Movie from "../models/Movie.js";
 import Follow from "../models/Follow.js";
 import CinemaPassport from "../models/CinemaPassport.js";
+import VenueRating from "../models/VenueRating.js";
 import asyncHandler from '../utils/asyncHandler.js';
 import AppError from '../utils/AppError.js';
 import { parsePagination, buildPageMeta } from '../utils/pagination.js';
@@ -71,6 +72,16 @@ export const getUserBookings = asyncHandler(async (req, res) => {
                 },
             },
             { $unwind: { path: '$show.movie', preserveNullAndEmptyArrays: true } },
+            {
+                $lookup: {
+                    from: VenueRating.collection.name,
+                    localField: '_id',
+                    foreignField: 'bookingId',
+                    as: 'venueRatingMatches',
+                },
+            },
+            { $addFields: { venueRating: { $arrayElemAt: ['$venueRatingMatches', 0] } } },
+            { $project: { venueRatingMatches: 0 } },
         ]),
         Booking.aggregate([...basePipeline, { $count: 'total' }]),
     ]);

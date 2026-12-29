@@ -167,6 +167,56 @@ describe('getDashboardData — theater scoping', () => {
         expect(result.body.dashboardData.totalUser).toBe(1);
     });
 
+    it('reports ticket revenue, retained protection fees, and soft-flagged claims separately', async () => {
+        const theater = await createTestTheater();
+        const screen = await createTestScreen(theater._id);
+        const movie = await createTestMovie('m1');
+        const show = await createTestShow(movie._id, screen._id);
+        await Booking.create([
+            {
+                user: 'user-1',
+                show: show._id.toString(),
+                amount: 216,
+                bookedSeats: ['A1'],
+                isPaid: true,
+                status: 'confirmed',
+                ticketProtection: { purchased: true, feeAmount: 16, feeCollected: true },
+            },
+            {
+                user: 'user-2',
+                show: show._id.toString(),
+                amount: 216,
+                bookedSeats: ['A2'],
+                isPaid: false,
+                status: 'cancelled',
+                ticketProtection: {
+                    purchased: true,
+                    feeAmount: 16,
+                    feeCollected: true,
+                    invokedAt: new Date(),
+                    action: 'refund',
+                    reviewFlag: true,
+                },
+            },
+            {
+                user: 'user-3',
+                show: show._id.toString(),
+                amount: 216,
+                bookedSeats: ['A3'],
+                isPaid: false,
+                status: 'cancelled',
+                ticketProtection: { purchased: true, feeAmount: 16, feeCollected: true, feeRefunded: true },
+            },
+        ]);
+
+        const req = createMockReq({ userId: 'super-1', adminContext: { role: 'superAdmin', theaterId: null } });
+        const result = await invokeController(getDashboardData, req);
+
+        expect(result.body.dashboardData.ticketRevenue).toBe(200);
+        expect(result.body.dashboardData.protectionFeeRevenue).toBe(32);
+        expect(result.body.dashboardData.protectionReviewFlagCount).toBe(1);
+    });
+
     it('returns zeroed stats instead of throwing when there are no paid bookings', async () => {
         const theaterA = await createTestTheater();
         const screenA = await createTestScreen(theaterA._id);
@@ -308,7 +358,7 @@ describe('exportBookingsCsv', () => {
         expect(result.headers['Content-Disposition']).toContain('attachment');
 
         const lines = result.body.trim().split('\r\n');
-        expect(lines[0]).toBe('Booking ID,User Name,User Email,Movie,Show Time,Seats,Amount,Payment Status,Booked At');
+        expect(lines[0]).toBe('Booking ID,User Name,User Email,Movie,Show Time,Seats,Total Amount,Ticket Amount,Snacks Amount,Protection Fee,Protection Fee Refunded,Protection Action,Protection Reason,Protection Review Flag,Payment Status,Booked At');
         expect(lines).toHaveLength(2);
         expect(lines[1]).toContain('"A, B"');
         expect(lines[1]).toContain('"Comma, ""Quote"" Movie"');

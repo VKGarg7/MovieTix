@@ -96,7 +96,18 @@ showRouter.get('/search', protectAdmin , searchMovies)
  *                           items: { type: string }
  *                       example: ["14:00", "18:30"]
  *               showPrice: { type: number, example: 250 }
+ *               releaseSchedule:
+ *                 type: array
+ *                 description: Optional staged ticket release; percentages are incremental waves totalling 100, with strictly increasing release times before showtime.
+ *                 items:
+ *                   type: object
+ *                   required: [percentage, releasesAt]
+ *                   properties:
+ *                     percentage: { type: integer, minimum: 1, maximum: 100, example: 30 }
+ *                     releasesAt: { type: string, format: date-time, example: "2026-08-01T14:00:00.000Z" }
  *               isMysteryMovie: { type: boolean, default: false, description: "Flags this as a blind-booking show — listings mask title/poster until reveal." }
+ *               isSingAlong: { type: boolean, default: false, description: "Flags this as an approved community sing-along event; requires singAlongVoteId." }
+ *               singAlongVoteId: { type: string, description: "Approved theater-specific sing-along vote being scheduled." }
  *               mysteryRevealAt:
  *                 type: string
  *                 enum: [onBooking, atTheater]

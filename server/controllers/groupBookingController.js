@@ -7,19 +7,24 @@ import asyncHandler from '../utils/asyncHandler.js';
 import AppError from '../utils/AppError.js';
 import { buildSeatCapacityByRow, isSeatValidForScreen } from '../utils/seatId.js';
 import { releaseSeatsAndNotifyWaitlist, occupySeatsIfFree } from '../utils/seatOperations.js';
+import { getSeatReleaseStatus } from '../utils/seatReleases.js';
 import { SCREEN_WITH_THEATER } from '../utils/theaterScope.js';
 import { releaseCouponAtomic } from './couponController.js';
 import { reverseEarnedPoints, refundRedeemedPoints } from '../utils/loyaltyPoints.js';
+import { awardFirstTimerBonusForPaidBooking, getFirstTimerBonusAtClaim, reverseFirstTimerBonusForBooking } from '../utils/firstTimerBonus.js';
 import { refundGiftCardAtomic } from '../utils/giftCardPricing.js';
 import { runBookingCheckout, MAX_SEATS_PER_BOOKING } from './bookingController.js';
 import { updateClaimsForSeats, revertClaimsToUnclaimed } from '../utils/groupBookingClaims.js';
+import { validateStandingCrewInvitees } from '../utils/standingCrew.js';
 
 const MAX_GROUP_BLOCK_SIZE = parseInt(process.env.GROUP_BOOKING_MAX_BLOCK_SIZE, 10) || 30;
 const DEFAULT_GROUP_EXPIRY_HOURS = parseInt(process.env.GROUP_BOOKING_DEFAULT_EXPIRY_HOURS, 10) || 24;
 const MAX_GROUP_EXPIRY_HOURS = parseInt(process.env.GROUP_BOOKING_MAX_EXPIRY_HOURS, 10) || 72;
 
 
-export const createGroupBookingForShow = async ({ organizerId, showId, seatBlock, expiresInHours, organizerNote, origin }) => {
+export const createGroupBookingForShow = async ({
+    organizerId, showId, seatBlock, expiresInHours, organizerNote, origin, inviteeUserIds = [],
+}) => {
     if (!showId || !Array.isArray(seatBlock) || seatBlock.length === 0) {
         throw new AppError('showId and seatBlock are required', 400, 'INVALID_INPUT');
     }
@@ -43,6 +48,10 @@ export const createGroupBookingForShow = async ({ organizerId, showId, seatBlock
     if (!seatBlock.every(seat => isSeatValidForScreen(seat, seatCapacityByRow))) {
         throw new AppError('Invalid seat selection', 400, 'INVALID_SEATS');
     }
+    const { lockedSeats } = getSeatReleaseStatus(showForSeatCheck);
+    if (seatBlock.some(seat => lockedSeats.includes(seat))) {
+        throw new AppError('One or more selected seats have not been released yet', 409, 'SEATS_NOT_RELEASED');
+    }
 
     const showData = await occupySeatsIfFree(showId, seatBlock, organizerId);
 
@@ -63,6 +72,7 @@ export const createGroupBookingForShow = async ({ organizerId, showId, seatBlock
             organizerId,
             show: showId,
             seatBlock,
+            invitedUserIds: inviteeUserIds,
             expiresAt,
             claims: seatBlock.map(seat => ({ seat })),
             organizerNote: organizerNote || '',
@@ -123,19 +133,40 @@ export const giftTicket = asyncHandler(async (req, res) => {
 
 export const createGroupBooking = asyncHandler(async (req, res) => {
     const { userId } = req.auth();
-    const { showId, seatBlock, expiresInHours, organizerNote } = req.body;
+    const { showId, seatBlock, expiresInHours, organizerNote, inviteeUserIds: requestedInvitees } = req.body;
     const { origin } = req.headers;
+    const inviteeUserIds = await validateStandingCrewInvitees(userId, requestedInvitees);
 
     const { groupBooking, shareUrl, expiresAt } = await createGroupBookingForShow({
-        organizerId: userId, showId, seatBlock, expiresInHours, organizerNote, origin,
+        organizerId: userId, showId, seatBlock, expiresInHours, organizerNote, origin, inviteeUserIds,
     });
 
-    req.log.info({ groupBookingId: groupBooking._id.toString(), showId, userId, seatCount: seatBlock.length }, 'Group booking created');
+    let invitationsQueued = true;
+    if (inviteeUserIds.length > 0) {
+        try {
+            await inngest.send({
+                name: 'app/group-booking.invite',
+                data: { groupBookingId: groupBooking._id.toString(), inviteeUserIds },
+            });
+        } catch (error) {
+            invitationsQueued = false;
+            req.log.error({ err: error, groupBookingId: groupBooking._id.toString() }, 'Failed to queue usual-crew invitations');
+        }
+    }
+
+    req.log.info({
+        groupBookingId: groupBooking._id.toString(),
+        showId,
+        userId,
+        seatCount: seatBlock.length,
+        inviteeCount: inviteeUserIds.length,
+    }, 'Group booking created');
     res.json({
         success: true,
         groupId: groupBooking._id,
         shareUrl,
         expiresAt,
+        invitationsQueued,
     });
 });
 
@@ -163,6 +194,7 @@ export const claimGroupSeats = asyncHandler(async (req, res) => {
     if (!selectedSeats.every(seat => group.seatBlock.includes(seat))) {
         throw new AppError('Selected seat is not part of this group booking', 400, 'SEAT_NOT_IN_BLOCK');
     }
+    const firstTimerBonus = await getFirstTimerBonusAtClaim(userId, group.organizerId);
 
     const updatedGroup = await updateClaimsForSeats(
         groupId,
@@ -191,14 +223,19 @@ export const claimGroupSeats = asyncHandler(async (req, res) => {
         giftCardCode,
         origin,
         skipSeatLock: true,
-        extraBookingFields: { groupBookingId: group._id, groupBookingSeats: selectedSeats },
+        extraBookingFields: {
+            groupBookingId: group._id,
+            groupBookingSeats: selectedSeats,
+            ...(firstTimerBonus ? { firstTimerBonus } : {}),
+        },
         onSeatRollback: seats => revertClaimsToUnclaimed(group._id, seats),
     });
 
     await updateClaimsForSeats(group._id, selectedSeats, { bookingId: booking._id });
+    if (booking.isPaid) await awardFirstTimerBonusForPaidBooking(booking);
 
     req.log.info({ groupId, bookingId: booking._id.toString(), userId, seats: selectedSeats }, 'Group seats claimed, checkout session started');
-    res.json({ success: true, url: session.url, bookingId: booking._id });
+    res.json({ success: true, url: session?.url || null, isPaid: booking.isPaid, bookingId: booking._id });
 });
 
 
@@ -316,6 +353,7 @@ export const cancelGroupBooking = asyncHandler(async (req, res) => {
                 await releaseCouponAtomic(claimBooking.couponCode);
             }
             await reverseEarnedPoints(claim.userId, claim.bookingId.toString());
+            await reverseFirstTimerBonusForBooking(claim.bookingId.toString());
             if (claimBooking.pointsRedeemed > 0) {
                 await refundRedeemedPoints(claim.userId, claim.bookingId.toString());
             }

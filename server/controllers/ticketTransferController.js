@@ -16,6 +16,9 @@ const assertTransferable = (booking, show) => {
     if (!booking.isPaid || booking.status !== 'confirmed') {
         throw new AppError('Only confirmed, paid bookings can be transferred', 400, 'BOOKING_NOT_TRANSFERABLE');
     }
+    if (booking.ticketProtection?.purchased && !booking.ticketProtection.invokedAt) {
+        throw new AppError('Use ticket protection or let it expire before transferring this booking', 400, 'TICKET_PROTECTION_TRANSFER_RESTRICTED');
+    }
     const cutoffMs = TRANSFER_CUTOFF_MINUTES * 60 * 1000;
     if (show.showDateTime.getTime() - Date.now() < cutoffMs) {
         throw new AppError(`Tickets can't be transferred within ${TRANSFER_CUTOFF_MINUTES} minutes of showtime`, 400, 'TRANSFER_WINDOW_PASSED');

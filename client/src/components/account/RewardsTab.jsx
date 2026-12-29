@@ -103,7 +103,7 @@ const RewardsTab = ({ pointsBalance }) => {
                   <MinusCircleIcon className="w-4 h-4 text-primary shrink-0" />
                 )}
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm">{REASON_LABEL[tx.reason] || tx.reason}</p>
+                  <p className="text-sm">{tx.description || REASON_LABEL[tx.reason] || tx.reason}</p>
                   <p className="text-[11px] text-gray-500">{new Date(tx.createdAt).toLocaleDateString()}</p>
                 </div>
                 <p className={`text-sm font-medium tabular-nums ${tx.delta >= 0 ? "text-nebula-cyan" : "text-primary"}`}>

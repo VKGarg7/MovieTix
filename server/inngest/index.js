@@ -500,6 +500,62 @@ const sendGiftTicketEmail = inngest.createFunction(
   }
 )
 
+const sendUsualCrewInvitations = inngest.createFunction(
+  { id: 'send-usual-crew-group-invitations' },
+  { event: 'app/group-booking.invite' },
+  async ({ event }) => {
+    const { groupBookingId, inviteeUserIds, claimUrl } = event.data;
+    const group = await GroupBooking.findById(groupBookingId).populate({
+      path: 'show',
+      populate: [{ path: 'movie' }, SCREEN_WITH_THEATER],
+    });
+    if (!group || group.status !== 'active' || !group.show) return;
+
+    const allowedIds = new Set(group.invitedUserIds);
+    const selectedIds = [...new Set(inviteeUserIds.filter(userId => allowedIds.has(userId)))];
+    if (selectedIds.length === 0) return;
+
+    const [organizer, invitees] = await Promise.all([
+      User.findById(group.organizerId).select('name'),
+      User.find({ _id: { $in: selectedIds } }).select('name email'),
+    ]);
+    const movieTitle = isMysteryRevealed(group.show, { isPaid: false })
+      ? group.show?.movie?.title
+      : 'Mystery Movie';
+    const { date: showDate, time: showTime } = formatInZone(
+      group.show?.showDateTime,
+      group.show?.screen?.theater?.timezone
+    );
+
+    const results = await Promise.allSettled(invitees.map(invitee => sendEmail({
+      to: invitee.email,
+      subject: `${organizer?.name || 'A friend'} invited you to "${movieTitle}"`,
+      body: renderEmail({
+        greetingName: invitee.name,
+        bodyHtml: `
+          <p>${highlight(organizer?.name || 'A friend')} invited you to watch ${highlight(`"${movieTitle}"`)}
+             on <strong>${showDate}</strong> at <strong>${showTime}</strong>
+             at ${highlight(group.show?.screen?.theater?.name || 'the theater')}.</p>
+          <p>Claim a seat in the group booking and complete your own checkout.</p>
+          <p><a href="${claimUrl}">Choose and claim your seat</a></p>
+        `,
+        closingLine: 'See you at the movies! 🍿',
+      }),
+    })));
+    const failed = results.filter(result => result.status === 'rejected');
+    failed.forEach((result, index) => logger.error({
+      err: result.reason,
+      groupBookingId,
+      inviteeId: invitees[index]?._id,
+    }, 'Failed to send a usual-crew invitation'));
+    logger.info({
+      groupBookingId,
+      invitedCount: invitees.length,
+      failedCount: failed.length,
+    }, 'Usual-crew group invitations processed');
+  }
+)
+
 const notifyScreeningRequestApproved = inngest.createFunction(
   { id: 'notify-screening-request-approved' },
   { event: 'app/community-screening.approved' },
@@ -1460,4 +1516,4 @@ const generateAnniversarySuggestions = inngest.createFunction(
   }
 );
 
-export const functions = [syncUserCreation, syncUserDeletion, syncUserUpdation, releaseSeatsAndDeleteBooking , sendBookingConfirmationEmail , sendShowReminders , sendNewShowNotification, expireGroupBooking, sendWaitlistOffer, expireShowtimePoll, notifyShowtimePollClosed, expireMatchSession, expireDebateRoom, sendPriceDropAlerts, sendPostCreditsAlerts, scanFlashSeats, processCinemaPassportStamps, sendGiftCardEmail, sendGiftTicketEmail, sendDirectTicketTransferEmail, notifyResaleCompleted, notifyScreeningRequestApproved, notifyScreeningRequestRejected, scheduleLeaveNowReminder, closeSeatAuction, flagWeatherAffectedBookings, generateAnniversarySuggestions];
+export const functions = [syncUserCreation, syncUserDeletion, syncUserUpdation, releaseSeatsAndDeleteBooking , sendBookingConfirmationEmail , sendShowReminders , sendNewShowNotification, expireGroupBooking, sendWaitlistOffer, expireShowtimePoll, notifyShowtimePollClosed, expireMatchSession, expireDebateRoom, sendPriceDropAlerts, sendPostCreditsAlerts, scanFlashSeats, processCinemaPassportStamps, sendGiftCardEmail, sendGiftTicketEmail, sendUsualCrewInvitations, sendDirectTicketTransferEmail, notifyResaleCompleted, notifyScreeningRequestApproved, notifyScreeningRequestRejected, scheduleLeaveNowReminder, closeSeatAuction, flagWeatherAffectedBookings, generateAnniversarySuggestions];

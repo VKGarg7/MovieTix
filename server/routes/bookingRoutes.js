@@ -1,5 +1,5 @@
 import express from 'express';
-import { createBooking, getBookingStatus, getOccupiedSeats, cancelBooking, refundWeatherEligibleBooking, getBookingCalendar, getBookingPickupQr, verifyBookingPickup, getBookingWalletLink, getRescheduleCandidates, executeReschedule } from '../controllers/bookingController.js';
+import { createBooking, getBookingStatus, getOccupiedSeats, cancelBooking, refundWeatherEligibleBooking, getBookingCalendar, getBookingPickupQr, verifyBookingPickup, getBookingWalletLink, getRescheduleCandidates, executeReschedule, invokeTicketProtection, getTicketProtectionRescheduleCandidates } from '../controllers/bookingController.js';
 import { protectUser, protectAdmin } from '../middleware/auth.js';
 import { resolveActingProfile } from '../middleware/actingProfile.js';
 import { seatPollingLimiter } from '../middleware/rateLimit.js';
@@ -28,6 +28,9 @@ const bookingRouter = express.Router();
  *                 type: array
  *                 items: { type: string, example: "A1" }
  *                 maxItems: 5
+ *               ticketProtection:
+ *                 type: boolean
+ *                 description: Opt into optional protection for 8% of the pre-discount ticket subtotal
  *     responses:
  *       200:
  *         description: Booking created, Stripe checkout URL returned
@@ -171,6 +174,71 @@ bookingRouter.post('/cancel/:bookingId', protectUser, cancelBooking);
  *         $ref: '#/components/responses/Conflict'
  */
 bookingRouter.post('/weather-refund/:bookingId', protectUser, refundWeatherEligibleBooking);
+
+/**
+ * @openapi
+ * /booking/protection/{bookingId}/reschedule-candidates:
+ *   get:
+ *     summary: List same-movie showtimes available for a protected booking
+ *     tags: [Booking]
+ *     security:
+ *       - bearerAuth: []
+ *     description: Auth: booking owner. Available before showtime for a paid protected booking that has not used its protection.
+ *     parameters:
+ *       - in: path
+ *         name: bookingId
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Same-movie showtimes within seven days
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ */
+bookingRouter.get('/protection/:bookingId/reschedule-candidates', protectUser, getTicketProtectionRescheduleCandidates);
+
+/**
+ * @openapi
+ * /booking/protection/{bookingId}/invoke:
+ *   post:
+ *     summary: Invoke purchased ticket protection for a refund or reschedule
+ *     tags: [Booking]
+ *     security:
+ *       - bearerAuth: []
+ *     description: Auth: booking owner. Must be invoked before showtime with a self-attested reason; the protection fee is retained.
+ *     parameters:
+ *       - in: path
+ *         name: bookingId
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [action, reason]
+ *             properties:
+ *               action: { type: string, enum: [refund, reschedule] }
+ *               reason: { type: string, enum: [illness, transit-failure, work-emergency, other] }
+ *               newShowId: { type: string, description: Required for reschedule }
+ *     responses:
+ *       200:
+ *         description: Protection refund initiated or booking rescheduled
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ *       409:
+ *         $ref: '#/components/responses/Conflict'
+ */
+bookingRouter.post('/protection/:bookingId/invoke', protectUser, invokeTicketProtection);
 
 /**
  * @openapi

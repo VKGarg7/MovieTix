@@ -10,6 +10,7 @@ import { getTheaterPresentation, AMENITIES } from "../lib/theaterPresentation";
 import { useAppContext } from "../context/useAppContext";
 import usePolling from "../hooks/usePolling";
 import { Volume2Icon, MonitorPlayIcon, PopcornIcon, CarIcon, SofaIcon } from "lucide-react";
+import SingAlongVoteSection from "../components/SingAlongVoteSection";
 
 const POLL_INTERVAL_MS = 60000;
 
@@ -109,6 +110,8 @@ const TheaterDetails = () => {
 
       {theater && <ClubSection theaterId={theater._id} />}
 
+      {theater && <SingAlongVoteSection theaterId={theater._id} />}
+
       <p className="section-eyebrow mb-2">Right Now</p>
       <p className="text-2xl font-display font-medium mb-8">Live Occupancy — Next 24 Hours</p>
 
@@ -126,6 +129,11 @@ const TheaterDetails = () => {
               className="glass-panel glass-panel-hover p-5 flex flex-col gap-3"
             >
               <p className="font-medium truncate font-display text-lg">{show.title}</p>
+              {show.isSingAlong && (
+                <span className="w-fit rounded-full border border-nebula-violet/30 bg-nebula-violet/10 px-2.5 py-1 text-[10px] font-medium text-nebula-violet">
+                  Sing-along screening
+                </span>
+              )}
               <p className="text-xs text-gray-400">
                 {show.screenName} · {new Date(show.showDateTime).toLocaleString()}
               </p>

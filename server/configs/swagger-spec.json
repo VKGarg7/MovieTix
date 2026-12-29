@@ -1948,6 +1948,437 @@
           }
         }
       }
+    },
+    "/group-booking/create": {
+      "post": {
+        "summary": "Reserve a block of seats and generate a shareable group-booking link",
+        "tags": [
+          "GroupBooking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Auth: signed-in user (becomes the organizer). Seats are atomically locked in the show's occupiedSeats, same mechanism as a normal booking. Optional inviteeUserIds must be recognized, non-excluded usual-crew members; they receive the claim link by email.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "showId",
+                  "seatBlock"
+                ],
+                "properties": {
+                  "showId": {
+                    "type": "string",
+                    "example": "60f7c0f1e1b1c8a1b8f1e1b1"
+                  },
+                  "seatBlock": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "example": "A1"
+                    },
+                    "maxItems": 30
+                  },
+                  "expiresInHours": {
+                    "type": "integer",
+                    "example": 24,
+                    "description": "Defaults to 24, max 72."
+                  },
+                  "organizerNote": {
+                    "type": "string",
+                    "example": "Friday night watch party!"
+                  },
+                  "inviteeUserIds": {
+                    "type": "array",
+                    "maxItems": 30,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Group booking created",
+            "content": {
+              "application/json": {
+                "example": {
+                  "success": true,
+                  "groupId": "66f7c0f1e1b1c8a1b8f1e1b1",
+                  "shareUrl": "https://movietix.example.com/group-booking/66f7c0f1e1b1c8a1b8f1e1b1",
+                  "expiresAt": "2026-08-04T12:00:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/group-booking/usual-crew": {
+      "get": {
+        "summary": "Get the authenticated user's recurring group-booking companions",
+        "tags": [
+          "GroupBooking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Returns users who shared at least 3 completed group bookings in the last 180 days, excluding anyone the caller has hidden.",
+        "responses": {
+          "200": {
+            "description": "Recognized crew members with shared-booking counts"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/group-booking/usual-crew/exclude": {
+      "post": {
+        "summary": "Permanently exclude a recurring companion from future crew suggestions",
+        "tags": [
+          "GroupBooking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "companionUserId"
+                ],
+                "properties": {
+                  "companionUserId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Companion excluded from future suggestions"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/predictions": {
+      "get": {
+        "summary": "List prediction questions and the signed-in user's entries",
+        "tags": [
+          "Predictions"
+        ],
+        "description": "Auth: optional. This is a free points-only social game; predictions have no entry fee or monetary payout.",
+        "responses": {
+          "200": {
+            "description": "Prediction questions; answers are hidden until resolved"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/predictions/leaderboard": {
+      "get": {
+        "summary": "Get the global points-only prediction leaderboard",
+        "tags": [
+          "Predictions"
+        ],
+        "description": "Auth: none. Only prediction-game points are counted; no money is wagered or paid.",
+        "responses": {
+          "200": {
+            "description": "Top prediction-game point earners"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/predictions/admin": {
+      "post": {
+        "summary": "Create a free multiple-choice prediction question",
+        "tags": [
+          "Predictions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Auth: admin only. No entry fee, point stake, odds, or monetary payout is supported.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "movieId",
+                  "question",
+                  "options",
+                  "resolvesAt"
+                ],
+                "properties": {
+                  "movieId": {
+                    "type": "string"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 300
+                  },
+                  "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "resolvesAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Question created"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/predictions/{predictionId}/entries": {
+      "post": {
+        "summary": "Submit one free prediction for an open question",
+        "tags": [
+          "Predictions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Auth: signed-in user. No points are deducted to submit.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "predictionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "answer"
+                ],
+                "properties": {
+                  "answer": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Prediction recorded"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/predictions/{predictionId}/resolve": {
+      "post": {
+        "summary": "Resolve a prediction and award points to correct answers",
+        "tags": [
+          "Predictions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Auth: admin only. Correct answers earn 10 ledger points; no real-money wagering or payouts.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "predictionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "correctAnswer"
+                ],
+                "properties": {
+                  "correctAnswer": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Prediction resolved"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/predictions/{predictionId}/void": {
+      "post": {
+        "summary": "Void an ambiguous prediction and reverse any awarded points",
+        "tags": [
+          "Predictions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Auth: admin only. Entries never consume points; any earlier reward is reversed in the points ledger.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "predictionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Prediction voided"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
     }
   },
   "tags": []

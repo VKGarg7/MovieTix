@@ -23,7 +23,8 @@ export const SeatTypeLegend = () => (
   </div>
 );
 
-const seatStateLabel = (selected, disabled) => {
+const seatStateLabel = (selected, disabled, locked) => {
+  if (locked) return "locked for a later ticket drop";
   if (disabled) return "occupied";
   if (selected) return "selected";
   return "available";
@@ -136,8 +137,8 @@ const SeatGrid = ({ rows, onSeatClick, seatState, onSeatPreview, seatScale = 1 }
               <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-center gap-0.5">
                 {Array.from({ length: row.seatCount }, (_, i) => {
                   const seatId = `${row.label}${i + 1}`;
-                  const { selected, disabled, extraClass } = seatState(seatId);
-                  const stateLabel = seatStateLabel(selected, disabled);
+                  const { selected, disabled, locked, extraClass } = seatState(seatId);
+                  const stateLabel = seatStateLabel(selected, disabled, locked);
                   const isTabStop = (focusedSeatId || defaultFocusSeatId) === seatId;
                   const distanceFromCenter = Math.abs(i - (row.seatCount - 1) / 2) / Math.max((row.seatCount - 1) / 2, 1);
                   const rowCurve = Math.round(distanceFromCenter ** 2 * 7);
@@ -158,7 +159,8 @@ const SeatGrid = ({ rows, onSeatClick, seatState, onSeatPreview, seatScale = 1 }
                           displayLabel={i + 1}
                           seatType={row.seatType}
                           selected={selected}
-                          disabled={disabled}
+                          disabled={disabled || locked}
+                          locked={locked}
                           extraClass={extraClass}
                           Icon={isAccessible ? SeatIcon : null}
                           isAccessible={isAccessible}
@@ -173,7 +175,7 @@ const SeatGrid = ({ rows, onSeatClick, seatState, onSeatPreview, seatScale = 1 }
                           }}
                           onMouseEnter={() => onSeatPreview?.(seatId, row)}
                           onClick={() => onSeatClick(seatId)}
-                          onKeyDown={(e) => handleKeyDown(e, seatId, disabled)}
+                          onKeyDown={(e) => handleKeyDown(e, seatId, disabled || locked)}
                         />
                       </div>
                     </React.Fragment>

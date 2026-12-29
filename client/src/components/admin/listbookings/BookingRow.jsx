@@ -4,6 +4,7 @@ import {
   ChevronDownIcon, StarIcon, MailIcon, PhoneIcon, Building2Icon, MonitorPlayIcon,
   EyeIcon, PrinterIcon, FileDownIcon, RotateCcwIcon, Trash2Icon, SparklesIcon,
   CheckCircle2Icon, CircleIcon, PopcornIcon, TicketPercentIcon, QrCodeIcon, ClockIcon,
+  ShieldCheckIcon, TriangleAlertIcon,
 } from "lucide-react";
 import { dateFormat } from "../../../lib/dateFomat";
 import BookingStatusPill from "./BookingStatusPill";
@@ -157,6 +158,16 @@ const BookingRow = ({ booking, i, currency, imageBaseUrl, customerBookingCount, 
 
         <div className="min-w-[90px] text-xs">
           <p className="font-medium text-nebula-cyan">{currency}{booking.amount?.toLocaleString()}</p>
+          {booking.ticketProtection?.purchased && (
+            <p className="text-[10px] text-gray-400">
+              Protection {currency}{booking.ticketProtection.feeAmount}
+            </p>
+          )}
+          {booking.ticketProtection?.reviewFlag && (
+            <p className="flex items-center gap-1 text-[10px] text-amber-300">
+              <TriangleAlertIcon className="w-3 h-3" /> Review
+            </p>
+          )}
           <p className="flex items-center gap-1 text-[10px] text-gray-500">
             <ClockIcon className="w-2.5 h-2.5" /> {new Date(booking.createdAt).toLocaleDateString()}
           </p>
@@ -220,6 +231,26 @@ const BookingRow = ({ booking, i, currency, imageBaseUrl, customerBookingCount, 
                     <p className="text-[11px] text-nebula-cyan">-{currency}{booking.discountAmount} discount</p>
                   )}
                 </DetailTile>
+
+                {booking.ticketProtection?.purchased && (
+                  <DetailTile title="Ticket Protection" icon={ShieldCheckIcon}>
+                    <p className="text-sm font-medium text-gray-200">
+                      {currency}{booking.ticketProtection.feeAmount} · {
+                        booking.ticketProtection.feeRefunded
+                          ? "Refunded"
+                          : booking.ticketProtection.invokedAt ? "Retained" : "Not invoked"
+                      }
+                    </p>
+                    <p className="text-[11px] text-gray-400 mt-1">
+                      {booking.ticketProtection.action
+                        ? `${booking.ticketProtection.action} · ${booking.ticketProtection.reason}`
+                        : "Not invoked"}
+                    </p>
+                    {booking.ticketProtection.reviewFlag && (
+                      <p className="text-[11px] text-amber-300 mt-1">Soft-flagged for admin review</p>
+                    )}
+                  </DetailTile>
+                )}
               </div>
 
               <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
