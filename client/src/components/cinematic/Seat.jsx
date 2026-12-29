@@ -2,8 +2,9 @@ import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { playSeatSelect } from "../../lib/soundEngine";
 import { SEAT_LIGHTING } from "../../lib/seatLighting";
+import { LockKeyhole } from "lucide-react";
 
-const Seat = ({ seatId, displayLabel = seatId, seatType, selected, disabled, Icon, isAccessible, onClick, onFocus, onMouseEnter, buttonRef, tabIndex, ariaLabel, ariaSelected, onKeyDown, extraClass, seatSize = 32 }) => {
+const Seat = ({ seatId, displayLabel = seatId, seatType, selected, disabled, locked, Icon, isAccessible, onClick, onFocus, onMouseEnter, buttonRef, tabIndex, ariaLabel, ariaSelected, onKeyDown, extraClass, seatSize = 32 }) => {
   const [ripples, setRipples] = useState([]);
   const lighting = SEAT_LIGHTING[seatType] || SEAT_LIGHTING.regular;
 
@@ -37,7 +38,7 @@ const Seat = ({ seatId, displayLabel = seatId, seatType, selected, disabled, Ico
       transition={{ type: "spring", stiffness: 380, damping: 20 }}
       className={`relative h-full w-full min-w-3 rounded-t-xl rounded-b-md border flex items-center justify-center text-[9px] overflow-hidden
         cursor-pointer disabled:cursor-not-allowed
-        ${disabled ? "opacity-30 grayscale border-white/10 bg-white/[0.02]" : lighting.border}
+        ${locked ? "opacity-65 border-nebula-amber/50 bg-nebula-amber/10 text-nebula-amber" : disabled ? "opacity-30 grayscale border-white/10 bg-white/[0.02]" : lighting.border}
         ${selected ? "text-white bg-primary" : "bg-white/[0.04] text-gray-300"}
         before:absolute before:inset-x-1 before:top-1 before:h-1 before:rounded-full before:bg-white/15
         after:absolute after:inset-x-0.5 after:bottom-0 after:h-1 after:rounded-b-md after:bg-white/10
@@ -59,7 +60,9 @@ const Seat = ({ seatId, displayLabel = seatId, seatType, selected, disabled, Ico
       }
     >
       <span className="relative z-[1] mt-0.5">{displayLabel}</span>
-      {Icon && (
+      {locked ? (
+        <LockKeyhole aria-hidden="true" className="absolute inset-0 m-auto z-[1] h-3 w-3 text-nebula-amber" />
+      ) : Icon && (
         <Icon
           aria-hidden="true"
           className={`absolute top-0.5 right-0.5 z-[1] w-2.5 h-2.5 rounded-full bg-[#0B0B10]/80 p-0.5 ${isAccessible ? "text-sky-300" : ""}`}

@@ -15,6 +15,8 @@ import RevealSection from "../components/cinematic/RevealSection";
 import { findBestAvailableSeats } from "../lib/bestAvailableSeats";
 import { bandForRowIndex, resolveViewFromSeatUrl } from "../lib/viewFromSeat";
 import { playConfirm } from "../lib/soundEngine";
+import useSeatReleaseStatus from "../hooks/useSeatReleaseStatus";
+import SeatReleaseNotice from "../components/SeatReleaseNotice";
 
 const currency = import.meta.env.VITE_CURRENCY;
 const MAX_SEATS_PER_BOOKING = 5;
@@ -56,6 +58,8 @@ const SeatLayout = () => {
 
   const {axios , getToken , user , selectedTheater , fetchShowDetails, actingProfile} = useAppContext();
   const isSubProfileBooking = actingProfile?.type === "sub";
+  const releaseStatus = useSeatReleaseStatus(selectedTime?.releaseSchedule, selectedTime?.screen?.rows);
+  const unavailableSeats = [...occupiedSeats, ...releaseStatus.lockedSeats];
 
   const getShow = async () => {
     const data = await fetchShowDetails(id, selectedTheater?._id);
@@ -118,6 +122,9 @@ const SeatLayout = () => {
     }
     if( occupiedSeats.includes(seatId)){
       return toast("This seat is already occupied");
+    }
+    if (releaseStatus.lockedSeats.includes(seatId)) {
+      return toast("This seat is reserved for a later ticket drop");
     }
     if (auction && seatId === auction.seatId) {
       return toast("This seat is up for silent auction — place a bid below instead");
@@ -211,7 +218,7 @@ const SeatLayout = () => {
     if (!selectedTime) return toast("Please select a time first");
 
     const rows = selectedTime.screen?.rows || [];
-    const { seats, isFullMatch } = findBestAvailableSeats(rows, bestSeatCount, occupiedSeats);
+    const { seats, isFullMatch } = findBestAvailableSeats(rows, bestSeatCount, unavailableSeats);
 
     if (seats.length === 0) {
       return toast.error("No available seats found for this showtime");
@@ -534,6 +541,14 @@ const SeatLayout = () => {
           <>
             {selectedTime?.screen?.rows?.length > 0 && <SeatTypeLegend />}
 
+            <SeatReleaseNotice
+              releaseSchedule={selectedTime?.releaseSchedule}
+              lockedSeatCount={releaseStatus.lockedSeatCount}
+              nextReleaseAt={releaseStatus.nextReleaseAt}
+              nextWavePercentage={releaseStatus.nextWavePercentage}
+              now={releaseStatus.now}
+            />
+
             {selectedTime?.screen?.rows?.length > 0 && (
               <div className="flex flex-col items-center gap-2 mt-5 text-sm">
                 <div className="flex items-center gap-2">
@@ -560,6 +575,7 @@ const SeatLayout = () => {
               seatState={(seatId) => ({
                 selected: selectedSeats.includes(seatId),
                 disabled: occupiedSeats.includes(seatId) || seatId === auction?.seatId,
+                locked: releaseStatus.lockedSeats.includes(seatId),
                 extraClass: seatId === auction?.seatId ? "ring-2 ring-amber-400 animate-pulse" : undefined,
               })}
               onSeatPreview={(seatId) => {

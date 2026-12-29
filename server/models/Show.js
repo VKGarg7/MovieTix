@@ -6,6 +6,13 @@ const showSchema = new mongoose.Schema(
         screen: {type: mongoose.Schema.Types.ObjectId, required: true, ref: 'Screen'},
         showDateTime: {type: Date, required: true},
         showPrice: {type: Number, required: true},
+        releaseSchedule: {
+            type: [{
+                percentage: { type: Number, required: true, min: 1, max: 100 },
+                releasesAt: { type: Date, required: true },
+            }],
+            default: [],
+        },
         occupiedSeats: {type: Object, default: {}},
         isCancelled: {type: Boolean, default: false},
         isMysteryMovie: {type: Boolean, default: false},
@@ -21,6 +28,8 @@ const showSchema = new mongoose.Schema(
         liveEventId: {type: mongoose.Schema.Types.ObjectId, default: null},
         simulcastStartTime: {type: Date, default: null},
         combinedRuntimeMinutes: {type: Number, min: 1, default: null},
+        isSingAlong: { type: Boolean, default: false },
+        singAlongVoteId: { type: mongoose.Schema.Types.ObjectId, ref: 'SingAlongVote', default: null },
     } , {minimize: false}
 )
 

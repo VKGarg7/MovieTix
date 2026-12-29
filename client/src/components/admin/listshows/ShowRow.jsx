@@ -69,6 +69,11 @@ const ShowRow = ({ show, i, now, currency, imageBaseUrl, selected, onToggleSelec
             {show.isRelaxedScreening && (
               <HeartHandshakeIcon className="w-3 h-3 text-nebula-cyan shrink-0" aria-label="Relaxed Screening" />
             )}
+            {show.isSingAlong && (
+              <span className="shrink-0 rounded-full border border-nebula-violet/30 bg-nebula-violet/10 px-1.5 py-0.5 text-[9px] text-nebula-violet">
+                Sing-along
+              </span>
+            )}
           </p>
           <div className="flex items-center gap-1.5 text-[11px] text-gray-500 mt-0.5">
             {show.movie?.genres?.[0]?.name && <span className="truncate">{show.movie.genres[0].name}</span>}

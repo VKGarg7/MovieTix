@@ -1,6 +1,7 @@
 import Show from '../models/Show.js';
 import { logger } from '../configs/logger.js';
 import { offerSeatsToWaitlist } from './waitlistOffers.js';
+import { getSeatReleaseStatus } from './seatReleases.js';
 
 export const releaseSeatsAtomic = (showId, seats) =>
     Show.findByIdAndUpdate(showId, {
@@ -15,7 +16,14 @@ export const occupySeatsAtomic = (showId, seats, userId) =>
 export const getSeatCapacityInfo = (show) => {
     const occupiedCount = Object.keys(show.occupiedSeats || {}).length;
     const totalCapacity = show.screen.totalCapacity;
-    return { occupiedCount, totalCapacity, isSoldOut: occupiedCount >= totalCapacity };
+    const { releasedSeatCount } = getSeatReleaseStatus(show);
+    return {
+        occupiedCount,
+        totalCapacity,
+        releasedSeatCount,
+        availableSeatCount: Math.max(0, releasedSeatCount - occupiedCount),
+        isSoldOut: occupiedCount >= totalCapacity,
+    };
 };
 
 export const occupySeatsIfFree = (showId, seats, value) => {
