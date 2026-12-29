@@ -52,6 +52,47 @@ export const getDashboardData = asyncHandler(async (req, res) => {
         role === 'superAdmin' ? User.countDocuments() : Promise.resolve(null),
     ]);
 
+    const protectionScope = bookingFilter.show ? { show: bookingFilter.show } : {};
+    const [[ticketRevenueStats], [protectionRevenueStats], protectionReviewFlagCount] = await Promise.all([
+        Booking.aggregate([
+            { $match: bookingFilter },
+            {
+                $group: {
+                    _id: null,
+                    ticketRevenue: {
+                        $sum: {
+                            $max: [
+                                0,
+                                {
+                                    $subtract: [
+                                        '$amount',
+                                        {
+                                            $add: [
+                                                { $ifNull: ['$snacksAmount', 0] },
+                                                { $ifNull: ['$ticketProtection.feeAmount', 0] },
+                                            ],
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                    },
+                },
+            },
+        ]),
+        Booking.aggregate([
+            {
+                $match: {
+                    ...protectionScope,
+                    'ticketProtection.feeCollected': true,
+                    'ticketProtection.feeRefunded': { $ne: true },
+                },
+            },
+            { $group: { _id: null, protectionFeeRevenue: { $sum: '$ticketProtection.feeAmount' } } },
+        ]),
+        Booking.countDocuments({ ...protectionScope, 'ticketProtection.reviewFlag': true }),
+    ]);
+
     const activeShowIds = activeShowsRaw.map(s => s._id.toString());
     const perShowBookingStats = activeShowIds.length > 0
         ? await Booking.aggregate([
@@ -80,6 +121,9 @@ export const getDashboardData = asyncHandler(async (req, res) => {
         dashboardData: {
             totalBookings: bookingStats?.totalBookings || 0,
             totalRevenue: bookingStats?.totalRevenue || 0,
+            ticketRevenue: ticketRevenueStats?.ticketRevenue || 0,
+            protectionFeeRevenue: protectionRevenueStats?.protectionFeeRevenue || 0,
+            protectionReviewFlagCount,
             todayBookings: todayBookingStats?.todayBookings || 0,
             todayRevenue: todayBookingStats?.todayRevenue || 0,
             yesterdayBookings: yesterdayBookingStats?.todayBookings || 0,
@@ -416,7 +460,8 @@ export const getRecentActivity = asyncHandler(async (req, res) => {
 
 const BOOKINGS_CSV_HEADER = [
     'Booking ID', 'User Name', 'User Email', 'Movie', 'Show Time',
-    'Seats', 'Amount', 'Payment Status', 'Booked At',
+    'Seats', 'Total Amount', 'Ticket Amount', 'Snacks Amount', 'Protection Fee', 'Protection Fee Refunded',
+    'Protection Action', 'Protection Reason', 'Protection Review Flag', 'Payment Status', 'Booked At',
 ];
 
 export const exportBookingsCsv = asyncHandler(async (req, res) => {
@@ -426,8 +471,8 @@ export const exportBookingsCsv = asyncHandler(async (req, res) => {
     const showIds = scopedTheaterId ? await getShowIdsForTheater(scopedTheaterId) : null;
 
     const bookingMatch = {
-        isPaid: true,
         createdAt: { $gte: from, $lte: to },
+        $or: [{ isPaid: true }, { 'ticketProtection.reviewFlag': true }],
     };
     if (showIds) {
         bookingMatch.show = { $in: showIds };
@@ -455,6 +500,13 @@ export const exportBookingsCsv = asyncHandler(async (req, res) => {
             booking.show?.showDateTime ? booking.show.showDateTime.toISOString() : '',
             seats,
             booking.amount,
+            Math.max(0, booking.amount - (booking.snacksAmount || 0) - (booking.ticketProtection?.feeAmount || 0)),
+            booking.snacksAmount || 0,
+            booking.ticketProtection?.feeAmount || 0,
+            booking.ticketProtection?.feeRefunded ? 'yes' : 'no',
+            booking.ticketProtection?.action || '',
+            booking.ticketProtection?.reason || '',
+            booking.ticketProtection?.reviewFlag ? 'yes' : 'no',
             booking.status,
             booking.createdAt.toISOString(),
         ]));

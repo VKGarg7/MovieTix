@@ -9,6 +9,7 @@ import { grantReferralRewardIfEligible } from '../utils/referrals.js';
 import { updateClaimsForSeats } from '../utils/groupBookingClaims.js';
 import { createGiftCardWithUniqueCode } from '../utils/giftCardPricing.js';
 import SubProfile from '../models/SubProfile.js';
+import { awardFirstTimerBonusForPaidBooking } from '../utils/firstTimerBonus.js';
 
 const BINGE_PASS_CREDITS_PER_CYCLE = 4;
 
@@ -177,11 +178,16 @@ export const stripeWebhooks = async (request , response) => {
                     isPaid: true,
                     paymentLink: "",
                     paymentIntentId: session.payment_intent,
-                    status: 'confirmed'
+                    status: 'confirmed',
                 }, { new: true })
+                if (booking?.ticketProtection?.purchased) {
+                    booking.ticketProtection.feeCollected = true;
+                    await booking.save();
+                }
 
                 await awardPoints(booking.user, bookingId, booking.amount);
                 await grantReferralRewardIfEligible(booking.user);
+                await awardFirstTimerBonusForPaidBooking(booking);
 
                 if (booking.groupBookingId) {
                     const seatsToMark = booking.groupBookingSeats?.length ? booking.groupBookingSeats : booking.bookedSeats;

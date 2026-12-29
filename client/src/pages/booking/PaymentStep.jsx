@@ -9,6 +9,7 @@ import { playConfirm } from "../../lib/soundEngine";
 import StepHeader from "../../components/cinematic/StepHeader";
 
 const currency = import.meta.env.VITE_CURRENCY;
+const TICKET_PROTECTION_RATE = 0.08;
 
 const PAYMENT_METHODS = [
   { key: "upi", label: "UPI", icon: SmartphoneIcon, hint: "Google Pay, PhonePe, Paytm" },
@@ -36,6 +37,7 @@ const PaymentStep = () => {
   const [giftCardInput, setGiftCardInput] = useState("");
   const [appliedGiftCard, setAppliedGiftCard] = useState(null);
   const [giftCardLoading, setGiftCardLoading] = useState(false);
+  const [ticketProtection, setTicketProtection] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -81,6 +83,9 @@ const PaymentStep = () => {
     .map((item) => ({ menuItemId: item._id, name: item.name, price: item.price, quantity: state.snackQuantities[item._id] }));
   const snacksTotal = selectedSnacks.reduce((sum, s) => sum + s.price * s.quantity, 0);
   const ticketAmount = state.time ? state.time.computedPrice * state.selectedSeats.length : 0;
+  const ticketProtectionFee = ticketProtection
+    ? Math.round(ticketAmount * TICKET_PROTECTION_RATE * 100) / 100
+    : 0;
   const ticketAmountAfterCoupon = appliedCoupon ? appliedCoupon.finalAmount : ticketAmount;
   const pointsDiscount = pointsConfig
     ? Math.min(pointsToRedeem * pointsConfig.redemptionValue, ticketAmountAfterCoupon * pointsConfig.maxRedemptionFractionOfAmount)
@@ -91,8 +96,8 @@ const PaymentStep = () => {
   const convenienceFee = isSubProfileBooking ? 0 : Math.round(ticketAmount * 0.02);
   const taxes = isSubProfileBooking ? 0 : Math.round(ticketAmount * 0.05);
   const total = isSubProfileBooking
-    ? ticketAmount + snacksTotal
-    : Math.max(0, amountBeforeGiftCard - giftCardDiscount) + snacksTotal + convenienceFee + taxes;
+    ? ticketAmount + snacksTotal + ticketProtectionFee
+    : Math.max(0, amountBeforeGiftCard - giftCardDiscount) + snacksTotal + convenienceFee + taxes + ticketProtectionFee;
   const walletBalance = isSubProfileBooking ? actingProfile.subProfileDoc?.walletBalance ?? 0 : null;
   const insufficientWallet = isSubProfileBooking && walletBalance < total;
 
@@ -173,6 +178,7 @@ const PaymentStep = () => {
           redeemPoints: isSubProfileBooking ? undefined : (pointsToRedeem || undefined),
           useBingePassCredit: isSubProfileBooking ? undefined : useBingePassCredit,
           giftCardCode: isSubProfileBooking ? undefined : appliedGiftCard?.code || undefined,
+          ticketProtection,
           subProfileId: isSubProfileBooking ? actingProfile.subProfileId : undefined,
         },
         { headers: { Authorization: `Bearer ${await getToken()}` } }
@@ -200,6 +206,36 @@ const PaymentStep = () => {
 
       <div className="grid lg:grid-cols-[1fr_380px] gap-6">
         <div className="flex flex-col gap-6">
+          <motion.label
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="glass-panel p-5 flex items-start gap-3 cursor-pointer border border-white/10 hover:border-primary/40 transition-colors"
+          >
+            <input
+              type="checkbox"
+              checked={ticketProtection}
+              onChange={(e) => setTicketProtection(e.target.checked)}
+              className="mt-1 accent-primary cursor-pointer"
+            />
+            <span className="flex-1">
+              <span className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium flex items-center gap-2">
+                  <ShieldCheckIcon className="w-4 h-4 text-primary" />
+                  Ticket Protection
+                </span>
+                <span className="text-sm text-primary font-medium">
+                  {ticketProtection ? `+${currency}${ticketProtectionFee.toFixed(2)}` : `${currency}${(Math.round(ticketAmount * TICKET_PROTECTION_RATE * 100) / 100).toFixed(2)}`}
+                </span>
+              </span>
+              <span className="block text-xs text-gray-400 mt-1">
+                Optional 8% fee. If illness, a work emergency, or transit trouble comes up, request a refund or same-movie reschedule before showtime without the normal cancellation cutoff.
+              </span>
+              <span className="block text-[11px] text-gray-500 mt-1">
+                Self-attested; no documents required. The fee is kept only if you use protection.
+              </span>
+            </span>
+          </motion.label>
+
           {isSubProfileBooking ? (
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="glass-panel p-6 flex items-center gap-3">
               <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-primary">
@@ -409,6 +445,12 @@ const PaymentStep = () => {
                   </div>
                 )}
               </>
+            )}
+            {ticketProtection && (
+              <div className="flex justify-between text-gray-300">
+                <span>Ticket Protection (8%)</span>
+                <span>{currency}{ticketProtectionFee.toFixed(2)}</span>
+              </div>
             )}
             <div className="flex justify-between font-semibold text-base pt-2 border-t border-white/10">
               <span>Total</span>

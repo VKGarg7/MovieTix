@@ -2,11 +2,10 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { startTestDb, stopTestDb, clearTestDb } from './helpers/testDb.js';
 import { createMockReq, invokeController } from './helpers/mockReqRes.js';
 
+const checkoutSessionsCreate = vi.hoisted(() => vi.fn().mockResolvedValue({
+    url: 'https://checkout.stripe.com/test-session',
+}));
 vi.mock('stripe', () => {
-    const checkoutSessionsCreate = vi.fn().mockResolvedValue({
-        url: 'https://checkout.stripe.com/test-session',
-    });
-
     function MockStripe() {
         this.checkout = { sessions: { create: checkoutSessionsCreate } };
     }
@@ -35,6 +34,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
     await clearTestDb();
+    checkoutSessionsCreate.mockClear();
 });
 
 const createTestMovie = async (overrides = {}) => {
@@ -180,6 +180,82 @@ describe('createBooking — seat count limit', () => {
         const result = await invokeController(createBooking, req);
 
         expect(result.statusCode).toBe(200);
+    });
+});
+
+describe('createBooking — staged seat releases', () => {
+    it('rejects a seat whose release wave has not started yet', async () => {
+        const show = await createTestShow({
+            releaseSchedule: [
+                { percentage: 30, releasesAt: new Date(Date.now() - 60_000) },
+                { percentage: 70, releasesAt: new Date(Date.now() + 60_000) },
+            ],
+        });
+
+        const result = await invokeController(
+            createBooking,
+            bookingReq({ userId: 'user-a', showId: show._id.toString(), selectedSeats: ['D1'] })
+        );
+
+        expect(result.statusCode).toBe(409);
+        expect(result.body.code).toBe('SEATS_NOT_RELEASED');
+        expect(await Booking.countDocuments({ show: show._id.toString() })).toBe(0);
+    });
+
+    it('allows released seats while later waves remain locked', async () => {
+        const show = await createTestShow({
+            releaseSchedule: [
+                { percentage: 30, releasesAt: new Date(Date.now() - 60_000) },
+                { percentage: 70, releasesAt: new Date(Date.now() + 60_000) },
+            ],
+        });
+
+        const result = await invokeController(
+            createBooking,
+            bookingReq({ userId: 'user-a', showId: show._id.toString(), selectedSeats: ['A1'] })
+        );
+
+        expect(result.statusCode).toBe(200);
+    });
+});
+
+describe('createBooking — ticket protection add-on', () => {
+    it('records and itemizes the 8% protection fee separately at checkout', async () => {
+        const show = await createTestShow();
+        const req = createMockReq({
+            userId: 'user-a',
+            body: { showId: show._id.toString(), selectedSeats: ['A1'], ticketProtection: true },
+            headers: { origin: 'http://localhost:5173' },
+        });
+
+        const result = await invokeController(createBooking, req);
+
+        expect(result.statusCode).toBe(200);
+        const booking = await Booking.findOne({ user: 'user-a', show: show._id.toString() });
+        expect(booking.ticketProtection).toMatchObject({ purchased: true, feeAmount: 16, feeCollected: false });
+        expect(booking.amount).toBe(216);
+        const stripeLineItems = checkoutSessionsCreate.mock.calls[0][0].line_items;
+        expect(stripeLineItems).toContainEqual(expect.objectContaining({
+            price_data: expect.objectContaining({
+                product_data: { name: 'Ticket Protection (non-refundable when used)' },
+                unit_amount: 1600,
+            }),
+            quantity: 1,
+        }));
+    });
+
+    it('rejects a non-boolean protection choice', async () => {
+        const show = await createTestShow();
+        const req = createMockReq({
+            userId: 'user-a',
+            body: { showId: show._id.toString(), selectedSeats: ['A1'], ticketProtection: 'yes' },
+            headers: { origin: 'http://localhost:5173' },
+        });
+
+        const result = await invokeController(createBooking, req);
+        expect(result.statusCode).toBe(400);
+        expect(result.body.code).toBe('INVALID_INPUT');
+        expect(checkoutSessionsCreate).not.toHaveBeenCalled();
     });
 });
 

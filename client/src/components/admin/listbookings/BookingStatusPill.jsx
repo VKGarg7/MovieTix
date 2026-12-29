@@ -7,6 +7,8 @@ const STATUS_META = {
   completed: { label: "Completed", tone: "neutral" },
   cancelled: { label: "Cancelled", tone: "primary" },
   refunded: { label: "Refunded", tone: "amber" },
+  "pending-cancellation": { label: "Refund Review", tone: "amber" },
+  "pending-reschedule": { label: "Reschedule Pending", tone: "amber" },
   pending: { label: "Pending", tone: "neutralLight" },
 };
 
