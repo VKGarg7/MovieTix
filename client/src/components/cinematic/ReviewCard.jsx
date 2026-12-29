@@ -19,21 +19,30 @@ const ReviewCard = ({ review, spoilerSafeMode, hasWatched }) => {
           </span>
         )}
       </div>
-      {review.text && (
-        isCollapsed ? (
-          <button
-            onClick={() => {
-              if (window.confirm("This review contains spoilers. Reveal it anyway?")) {
-                setRevealed(true);
-              }
-            }}
-            className="text-gray-400 text-sm mt-3 italic cursor-pointer hover:text-gray-300 transition-colors"
-          >
-            Spoiler hidden — click to reveal
-          </button>
-        ) : (
-          <p className="text-gray-400 text-sm mt-3 font-light leading-relaxed">{review.text}</p>
-        )
+      {isCollapsed ? (
+        <button
+          onClick={() => {
+            if (window.confirm("This review contains spoilers. Reveal it anyway?")) {
+              setRevealed(true);
+            }
+          }}
+          className="text-gray-400 text-sm mt-3 italic cursor-pointer hover:text-gray-300 transition-colors"
+        >
+          Spoiler hidden — click to reveal
+        </button>
+      ) : review.text ? (
+        <p className="text-gray-400 text-sm mt-3 font-light leading-relaxed">{review.text}</p>
+      ) : null}
+      {!isCollapsed && review.transcriptStatus === "unavailable" && (
+        <p className="text-xs text-gray-500 mt-3 italic">Transcript unavailable</p>
+      )}
+      {!isCollapsed && review.audioUrl && (
+        <div className="mt-3">
+          <p className="text-xs text-gray-500 mb-1">Original voice note</p>
+          <audio controls preload="none" src={review.audioUrl} className="w-full">
+            Your browser does not support audio playback.
+          </audio>
+        </div>
       )}
     </div>
   );

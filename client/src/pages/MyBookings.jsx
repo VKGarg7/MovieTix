@@ -13,12 +13,14 @@ import useFetchOnUser from "../hooks/useFetchOnUser";
 import useScrollToHash from "../hooks/useScrollToHash";
 import BingePass from "../components/BingePass";
 import TicketTransferModal from "../components/TicketTransferModal";
+import TicketProtectionModal from "../components/TicketProtectionModal";
 import WeatherRescheduleModal from "../components/WeatherRescheduleModal";
 import PhotoFrameModal from "../components/PhotoFrameModal";
 import EmotionalPulsePrompt from "../components/EmotionalPulsePrompt";
 import LeaveNowReminderOptIn from "../components/LeaveNowReminderOptIn";
 import TrailerVoteWidget from "../components/TrailerVoteWidget";
 import DebateRoomWidget from "../components/DebateRoomWidget";
+import VenueRatingPrompt from "../components/VenueRatingPrompt";
 
 const TRANSFER_CUTOFF_MINUTES = 30;
 
@@ -101,6 +103,7 @@ const MyBookings = () => {
   const [waitlistEntries, setWaitlistEntries] = useState([]);
   const [leavingWaitlistShowId, setLeavingWaitlistShowId] = useState(null);
   const [transferModalBooking, setTransferModalBooking] = useState(null);
+  const [protectionModalBooking, setProtectionModalBooking] = useState(null);
   const [weatherModalBooking, setWeatherModalBooking] = useState(null);
   const [frameModalBooking, setFrameModalBooking] = useState(null);
 
@@ -253,6 +256,7 @@ const MyBookings = () => {
     item.isPaid &&
     item.status !== "cancelled" &&
     item.status !== "pending-cancellation" &&
+    item.status !== "pending-reschedule" &&
     item.show?.showDateTime &&
     new Date(item.show.showDateTime).getTime() - Date.now() >
       CANCELLATION_CUTOFF_HOURS * 60 * 60 * 1000;
@@ -260,6 +264,7 @@ const MyBookings = () => {
   const canTransfer = (item) =>
     item.isPaid &&
     item.status === "confirmed" &&
+    (!item.ticketProtection?.purchased || Boolean(item.ticketProtection.invokedAt)) &&
     item.show?.showDateTime &&
     new Date(item.show.showDateTime).getTime() - Date.now() >
       TRANSFER_CUTOFF_MINUTES * 60 * 1000;
@@ -427,7 +432,7 @@ const MyBookings = () => {
                   {pointsHistory.map((tx) => (
                     <tr key={tx._id} className="border-b border-white/5 last:border-0">
                       <td className="p-3 text-gray-400">{new Date(tx.createdAt).toLocaleDateString()}</td>
-                      <td className="p-3 capitalize">{tx.reason.replace(/_/g, ' ')}</td>
+                      <td className="p-3">{tx.description || tx.reason.replace(/_/g, ' ')}</td>
                       <td className={`p-3 text-right font-medium ${tx.delta > 0 ? 'text-green-400' : 'text-red-400'}`}>
                         {tx.delta > 0 ? '+' : ''}{tx.delta}
                       </td>
@@ -675,6 +680,14 @@ const MyBookings = () => {
                 )}
 
                 {activeTab === "Completed" && item.isPaid && item.status !== "cancelled" && item.status !== "pending-cancellation" && item.show?._id && (
+                  <VenueRatingPrompt
+                    bookingId={item._id}
+                    initialRating={item.venueRating}
+                    movieId={item.show.movie && !item.show.movie.isMysteryMovie ? item.show.movie._id : null}
+                  />
+                )}
+
+                {activeTab === "Completed" && item.isPaid && item.status !== "cancelled" && item.status !== "pending-cancellation" && item.show?._id && (
                   <DebateRoomWidget showId={item.show._id} />
                 )}
 
@@ -751,6 +764,27 @@ const MyBookings = () => {
                     </motion.button>
                   </div>
                 )}
+                {item.ticketProtection?.purchased
+                  && item.ticketProtection?.feeAmount > 0
+                  && !item.ticketProtection?.invokedAt
+                  && item.isPaid
+                  && item.status === "confirmed"
+                  && item.show?.showDateTime
+                  && new Date(item.show.showDateTime).getTime() > Date.now() && (
+                  <div className="w-full md:max-w-xs mb-3 glass-panel p-3 border border-primary/40">
+                    <p className="text-xs text-gray-300 mb-2">
+                      Ticket Protection included · {currency}{item.ticketProtection.feeAmount}
+                    </p>
+                    <motion.button
+                      whileHover={{ scale: 1.03 }}
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => setProtectionModalBooking(item)}
+                      className="w-full px-4 py-1.5 text-xs bg-primary rounded-full font-medium cursor-pointer"
+                    >
+                      Use Ticket Protection
+                    </motion.button>
+                  </div>
+                )}
                 {canTransfer(item) &&
                   <motion.button
                     whileHover={{ scale: 1.03 }}
@@ -774,10 +808,17 @@ const MyBookings = () => {
                   </motion.button>
                 }
                 {item.status === "cancelled" &&
-                  <p className="text-sm text-red-500 mb-3">Cancelled &middot; Refunded</p>
+                  <p className="text-sm text-red-500 mb-3">
+                    {item.ticketProtection?.invokedAt && !item.ticketProtection?.feeRefunded
+                      ? "Cancelled · ticket refund initiated; protection fee retained"
+                      : "Cancelled · Refunded"}
+                  </p>
                 }
                 {item.status === "pending-cancellation" &&
                   <p className="text-sm text-yellow-500 mb-3">Cancelled &middot; Refund pending</p>
+                }
+                {item.status === "pending-reschedule" &&
+                  <p className="text-sm text-yellow-500 mb-3">Protection reschedule pending</p>
                 }
               </div>
 
@@ -866,6 +907,18 @@ const MyBookings = () => {
           onDone={() => {
             setTransferModalBooking(null);
             getMyBookings(activeTab, page);
+          }}
+        />
+      )}
+
+      {protectionModalBooking && (
+        <TicketProtectionModal
+          booking={protectionModalBooking}
+          onClose={() => setProtectionModalBooking(null)}
+          onDone={() => {
+            setProtectionModalBooking(null);
+            getMyBookings(activeTab, page);
+            refreshTabCounts();
           }}
         />
       )}

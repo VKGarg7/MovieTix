@@ -22,9 +22,12 @@ import LiveActivityFeed from "../../components/admin/dashboard/LiveActivityFeed"
 import AnniversarySuggestionsPanel from "../../components/admin/dashboard/AnniversarySuggestionsPanel";
 import ActiveShowCard from "../../components/admin/dashboard/ActiveShowCard";
 import FloatingQuickActions from "../../components/admin/dashboard/FloatingQuickActions";
+import VenueQualityReport from "../../components/admin/VenueQualityReport";
+import SingAlongManagementPanel from "../../components/admin/dashboard/SingAlongManagementPanel";
+import ReviewModerationPanel from "../../components/admin/dashboard/ReviewModerationPanel";
 
 const Dashboard = () => {
-  const { axios, user, image_base_url, fetchTheaters } = useAppContext();
+  const { axios, user, image_base_url, fetchTheaters, adminRole } = useAppContext();
   const currency = import.meta.env.VITE_CURRENCY;
 
   const [dashboardData, setDashboardData] = useState({
@@ -45,6 +48,8 @@ const Dashboard = () => {
   const [theaterId, setTheaterId] = useState("");
   const [analytics, setAnalytics] = useState(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
+  const [venueQuality, setVenueQuality] = useState([]);
+  const [venueQualityLoading, setVenueQualityLoading] = useState(true);
   const { exporting, exportCsv } = useCsvExport(
     "/api/admin/export-bookings",
     () => `bookings-${range.from}-to-${range.to}.csv`
@@ -99,8 +104,28 @@ const Dashboard = () => {
     }
   }, [axios, range.from, range.to, theaterId]);
 
+  const fetchVenueQuality = useCallback(async () => {
+    setVenueQualityLoading(true);
+    try {
+      const { data } = await axios.get("/api/admin/venue-quality", {
+        params: theaterId ? { theaterId } : {},
+      });
+      if (data.success) {
+        setVenueQuality(data.venueQuality);
+      } else {
+        toast.error(data.message);
+      }
+    } catch (error) {
+      toast.error("Failed to fetch venue-quality report");
+      console.error(error);
+    } finally {
+      setVenueQualityLoading(false);
+    }
+  }, [axios, theaterId]);
+
   useFetchOnUser(user, fetchDashboardData);
   useFetchOnUser(user, fetchAnalytics, [fetchAnalytics]);
+  useFetchOnUser(user, fetchVenueQuality, [fetchVenueQuality]);
   useFetchOnUser(user, () => fetchTheaters().then(setTheaters));
 
   const handleExportCsv = () =>
@@ -156,6 +181,29 @@ const Dashboard = () => {
         <KpiCard icon={PlayCircleIcon} label="Active Shows" value={dashboardData.activeShowsCount} i={2} />
         <KpiCard icon={UsersIcon} label="Total Users" value={dashboardData.totalUser || 0} i={3} tone="violet" />
       </div>
+
+      <div className="glass-panel p-5 mb-8">
+        <p className="text-sm font-medium mb-4">Ticket Protection Revenue &amp; Review</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <p className="text-xs text-gray-500">Net ticket revenue (excluding snacks and protection)</p>
+            <p className="text-lg font-semibold text-white">{currency}{(dashboardData.ticketRevenue || 0).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-500">Retained protection fees</p>
+            <p className="text-lg font-semibold text-nebula-cyan">{currency}{(dashboardData.protectionFeeRevenue || 0).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-500">Claims flagged for admin review</p>
+            <p className="text-lg font-semibold text-amber-300">{dashboardData.protectionReviewFlagCount || 0}</p>
+            <p className="text-[10px] text-gray-500">3+ uses in the last 10 bookings; no automatic restriction</p>
+          </div>
+        </div>
+      </div>
+
+      <VenueQualityReport loading={venueQualityLoading} screens={venueQuality} />
+      <SingAlongManagementPanel theaters={theaters} adminRole={adminRole} />
+      {adminRole === "superAdmin" && <ReviewModerationPanel />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-10">
         <AIInsightsPanel dashboardData={dashboardData} analytics={analytics} currency={currency} />

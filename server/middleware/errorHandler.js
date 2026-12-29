@@ -21,6 +21,10 @@ export function mapError(err) {
         return { statusCode: 400, message: 'Malformed JSON in request body', code: 'MALFORMED_JSON' };
     }
 
+    if (err.type === 'entity.too.large') {
+        return { statusCode: 413, message: 'Request body is too large', code: 'PAYLOAD_TOO_LARGE' };
+    }
+
     if (err.name === 'StripeError' || err.type?.startsWith('Stripe')) {
         return { statusCode: 502, message: 'Payment gateway error', code: 'STRIPE_ERROR' };
     }

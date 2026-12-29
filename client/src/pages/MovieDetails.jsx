@@ -40,6 +40,8 @@ import GlassPanel from "../components/cinematic/GlassPanel";
 import MetaChip from "../components/cinematic/MetaChip";
 import RatingStars from "../components/cinematic/RatingStars";
 import ReviewCard from "../components/cinematic/ReviewCard";
+import VoiceReviewRecorder from "../components/cinematic/VoiceReviewRecorder";
+import StandingCrewCard from "../components/cinematic/StandingCrewCard";
 import EmotionalBreakdown from "../components/cinematic/EmotionalBreakdown";
 import CommunityCaptionsSection from "../components/cinematic/CommunityCaptionsSection";
 import { getTheaterPresentation } from "../lib/theaterPresentation";
@@ -51,9 +53,9 @@ import toast from "react-hot-toast";
 const isDateSoldOut = (showtimes) => showtimes.every((s) => s.isSoldOut);
 
 const seatsLeftBadge = (showtime) => {
-  const { totalCapacity, occupiedCount } = showtime;
+  const { totalCapacity } = showtime;
   if (!totalCapacity) return null;
-  const left = totalCapacity - (occupiedCount || 0);
+  const left = showtime.availableSeatCount ?? (totalCapacity - (showtime.occupiedCount || 0));
   if (left <= 0) return null;
   const pctLeft = left / totalCapacity;
   if (pctLeft <= 0.15) return { label: "Almost Full", tone: "danger" };
@@ -92,6 +94,9 @@ const MovieDetails = () => {
   const [reviewRating, setReviewRating] = useState(0);
   const [reviewText, setReviewText] = useState("");
   const [reviewSpoiler, setReviewSpoiler] = useState(false);
+  const [reviewMode, setReviewMode] = useState("text");
+  const [reviewAudioBlob, setReviewAudioBlob] = useState(null);
+  const [reviewAudioDuration, setReviewAudioDuration] = useState(0);
   const [submittingReview, setSubmittingReview] = useState(false);
   const [isFollowing, setIsFollowing] = useState(false);
   const [followLoading, setFollowLoading] = useState(false);
@@ -223,14 +228,53 @@ const MovieDetails = () => {
         { headers: { Authorization: `Bearer ${await getToken()}` } }
       );
       if (data.success) {
-        toast.success(myReview ? "Review updated" : "Review submitted");
         setMyReview(data.review);
+        toast.success(data.pendingModeration
+          ? "Review submitted and held for moderation"
+          : myReview ? "Review updated" : "Review submitted");
         getReviews();
       }
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to submit review");
     }
     setSubmittingReview(false);
+  };
+
+  const handleVoiceReviewRecorded = (blob, duration) => {
+    setReviewAudioBlob(blob);
+    setReviewAudioDuration(duration);
+  };
+
+  const handleSubmitVoiceReview = async () => {
+    if (reviewRating < 1) return toast.error("Please select a rating");
+    if (!reviewAudioBlob) return toast.error("Record a voice note before submitting");
+    setSubmittingReview(true);
+    try {
+      const token = await getToken();
+      const { data } = await axios.post("/api/review/voice", reviewAudioBlob, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": reviewAudioBlob.type,
+          "X-Movie-Id": id,
+          "X-Rating": String(reviewRating),
+          "X-Spoiler": String(reviewSpoiler),
+        },
+      });
+      if (data.success) {
+        setMyReview(data.review);
+        setReviewText(data.review.text || "");
+        setReviewAudioBlob(null);
+        setReviewAudioDuration(0);
+        toast.success(data.pendingModeration
+          ? "Voice review submitted and held for moderation"
+          : myReview ? "Voice review updated" : "Voice review submitted");
+        getReviews();
+      }
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to submit voice review");
+    } finally {
+      setSubmittingReview(false);
+    }
   };
 
   const getFollowStatus = async () => {
@@ -585,6 +629,7 @@ const MovieDetails = () => {
                 </>
               )}
             </div>
+            {!isMystery && <StandingCrewCard movieId={id} date={selectedDate} />}
           </div>
         </div>
 
@@ -785,6 +830,11 @@ const MovieDetails = () => {
                             {showtime.isLiveEvent && (
                               <RadioTowerIcon className="w-3.5 h-3.5 text-nebula-amber" />
                             )}
+                            {showtime.isSingAlong && (
+                              <span className="rounded-full border border-nebula-violet/30 bg-nebula-violet/10 px-1.5 py-0.5 text-[9px] leading-none text-nebula-violet">
+                                Sing-along
+                              </span>
+                            )}
                           </span>
                           <span className="text-[11px] text-gray-400">
                             {showtime.screen?.name || "Screen"} · IMAX
@@ -855,7 +905,7 @@ const MovieDetails = () => {
 
         {!isMystery && (
           <RevealSection className="mt-24">
-            <p className="section-eyebrow mb-2">Word Of Mouth</p>
+            <p id="reviews" className="section-eyebrow mb-2">Word Of Mouth</p>
             <p className="text-2xl font-display font-medium mb-8">Ratings &amp; Reviews</p>
 
             {reviews.length > 0 && (
@@ -886,13 +936,45 @@ const MovieDetails = () => {
                   {myReview ? "Edit your review" : "Rate this movie"}
                 </p>
                 <RatingStars value={reviewRating} onChange={setReviewRating} size="lg" className="mb-3" />
-                <textarea
-                  value={reviewText}
-                  onChange={(e) => setReviewText(e.target.value)}
-                  placeholder="Share your thoughts (optional)"
-                  rows={3}
-                  className="w-full bg-white/[0.04] border border-white/10 rounded-xl p-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-primary/50"
-                />
+                <div className="flex gap-2 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewMode("text");
+                      setReviewAudioBlob(null);
+                      setReviewAudioDuration(0);
+                    }}
+                    className={`rounded-full px-3 py-1.5 text-xs ${reviewMode === "text" ? "bg-primary text-white" : "border border-white/10 text-gray-400"} cursor-pointer`}
+                  >
+                    Write review
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewMode("voice");
+                      setReviewAudioBlob(null);
+                      setReviewAudioDuration(0);
+                    }}
+                    className={`rounded-full px-3 py-1.5 text-xs ${reviewMode === "voice" ? "bg-primary text-white" : "border border-white/10 text-gray-400"} cursor-pointer`}
+                  >
+                    Voice note
+                  </button>
+                </div>
+                {reviewMode === "text" ? (
+                  <textarea
+                    value={reviewText}
+                    onChange={(e) => setReviewText(e.target.value)}
+                    placeholder="Share your thoughts (optional)"
+                    rows={3}
+                    className="w-full bg-white/[0.04] border border-white/10 rounded-xl p-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-primary/50"
+                  />
+                ) : (
+                  <VoiceReviewRecorder
+                    recorded={Boolean(reviewAudioBlob)}
+                    disabled={!hasWatched || submittingReview}
+                    onRecorded={handleVoiceReviewRecorded}
+                  />
+                )}
                 <label className="flex items-center gap-2 mt-2 text-sm text-gray-400 cursor-pointer w-max">
                   <input
                     type="checkbox"
@@ -905,12 +987,24 @@ const MovieDetails = () => {
                 <motion.button
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.96 }}
-                  onClick={handleSubmitReview}
-                  disabled={submittingReview}
+                  onClick={reviewMode === "voice" ? handleSubmitVoiceReview : handleSubmitReview}
+                  disabled={submittingReview || !hasWatched || (reviewMode === "voice" && !reviewAudioBlob)}
                   className="mt-3 px-6 py-2.5 text-sm bg-primary hover:bg-primary-dull transition-colors rounded-full font-medium cursor-pointer disabled:opacity-50"
                 >
-                  {submittingReview ? "Saving..." : myReview ? "Update Review" : "Submit Review"}
+                  {submittingReview
+                    ? "Saving..."
+                    : !hasWatched
+                      ? "Verified viewers only"
+                      : reviewMode === "voice"
+                        ? myReview ? "Update Voice Review" : "Submit Voice Review"
+                        : myReview ? "Update Review" : "Submit Review"}
                 </motion.button>
+                {myReview?.moderationStatus === "pending" && (
+                  <p className="text-xs text-amber-300 mt-2">Your review is private until moderation is complete.</p>
+                )}
+                {reviewMode === "voice" && reviewAudioBlob && (
+                  <p className="text-xs text-gray-500 mt-2">Recorded {reviewAudioDuration} seconds. Transcript is generated after submission.</p>
+                )}
               </div>
             )}
 
