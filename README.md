@@ -94,7 +94,8 @@
 | 🖥️ **Admin Dashboard** | Revenue analytics, occupancy pulse, CSV export, and full show/booking management |
 | 📧 **Email Notifications** | Booking confirmations, new-show alerts, and pre-show reminders (Nodemailer + Inngest cron) |
 | 🎬 **Movie Discovery** | Live TMDB integration — now-playing titles, posters, cast, and trailers |
-| 🎉 **Group Bookings** | Coordinate multi-person bookings for a single showtime |
+| 🎉 **Group Bookings & Standing Crew** | Coordinate group bookings and invite companions recognized from 3+ shared completed bookings in the last 180 days |
+| 🏆 **Prediction Game** | Free multiple-choice movie predictions, 10-point correct-answer rewards, and a global leaderboard; no stakes or cash payouts |
 | 🎁 **Gift Cards** | Purchase and redeem monetary gift cards via Stripe checkout |
 | 🔁 **Ticket Transfer & Resale** | Send a ticket to a friend or resell it (capped at original price) |
 | ⭐ **Loyalty & Referrals** | Points-transaction ledger with referral rewards |
@@ -294,6 +295,7 @@ flowchart LR
 **External APIs**
 - TMDB (movie metadata)
 - Cloudinary (media)
+- OpenAI (voice-note transcription and review moderation)
 
 </td>
 <td valign="top">
@@ -407,6 +409,8 @@ Copy `server/.env.example` → `server/.env` and `client/.env.example` → `clie
 | `INNGEST_EVENT_KEY` | ✅ | Inngest event key | `...` |
 | `INNGEST_SIGNING_KEY` | ✅ | Inngest signing key | `signkey-...` |
 | `TMDB_API_KEY` | ✅ | TMDB v4 read access token | `eyJhbGciOi...` |
+| `CLOUDINARY_URL` | ➖ | Cloudinary account URL for storing voice reviews (required to enable voice-note reviews) | `cloudinary://...` |
+| `OPENAI_API_KEY` | ➖ | OpenAI API key for voice-note transcription and review-text moderation | `sk-...` |
 | `STRIPE_SECRET_KEY` | ✅ | Stripe secret key | `sk_test_...` |
 | `STRIPE_WEBHOOK_SECRET` | ✅ | Stripe webhook signing secret | `whsec_...` |
 | `STRIPE_BINGE_PASS_PRICE_ID` | ✅ | Stripe recurring Price ID for the Binge Pass membership | `price_...` |
@@ -441,7 +445,7 @@ Copy `server/.env.example` → `server/.env` and `client/.env.example` → `clie
 |---|---|---|
 | `GET` | `/api/show` | Movies & showtimes |
 | `POST/GET` | `/api/booking` | Seat booking & checkout |
-| `POST/GET` | `/api/group-booking` | Group bookings |
+| `POST/GET` | `/api/group-booking` | Group bookings, recurring-companion suggestions, and crew exclusions |
 | `POST/GET` | `/api/showtime-poll` | Showtime voting polls |
 | `POST/GET` | `/api/price-watch` | Price drop alerts |
 | `POST/GET` | `/api/waitlist` | Sold-out show waitlists |
@@ -453,6 +457,7 @@ Copy `server/.env.example` → `server/.env` and `client/.env.example` → `clie
 | `GET/POST` | `/api/theater` | Theater management |
 | `GET/POST` | `/api/screen` | Screen management |
 | `POST/GET` | `/api/review` | Movie/show reviews |
+| `POST` | `/api/review/voice` | Verified viewer voice-note reviews (maximum 15 seconds) |
 | `GET` | `/api/recommendations` | Personalized recommendations |
 | `POST/GET` | `/api/coupon` | Discount coupons |
 | `POST/GET` | `/api/pricing-rule` | Dynamic pricing rules |
@@ -495,9 +500,9 @@ Copy `server/.env.example` → `server/.env` and `client/.env.example` → `clie
 |---|---|---|
 | Discover now-playing titles via TMDB | Save movies for later | Interactive real-time seat map |
 
-| ⭐ Reviews & Ratings | 🗳️ Trailer Votes & Polls | 🔔 Notifications |
+| ⭐ Reviews, Ratings & Voice Notes | 🗳️ Trailer Votes & Polls | 🔔 Notifications |
 |---|---|---|
-| Share and browse user reviews | Vote on trailers & showtime options | Email reminders & price-drop alerts |
+| Share typed or transcribed voice reviews; audio-only clips remain private pending moderation | Vote on trailers & showtime options | Email reminders & price-drop alerts |
 
 | 🏅 Loyalty & Referrals | 🍿 Binge Pass Membership | 🍟 Food Ordering |
 |---|---|---|
