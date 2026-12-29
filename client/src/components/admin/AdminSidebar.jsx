@@ -16,6 +16,7 @@ import {
   ActivityIcon,
   ClapperboardIcon,
   UsersRoundIcon,
+  TrophyIcon,
 } from "lucide-react";
 import { useAppContext } from "../../context/useAppContext";
 import AdminProfileCard from "./AdminProfileCard";
@@ -42,6 +43,7 @@ const buildNavGroups = (adminRole) => [
       { name: "Verify Pickup", path: "/admin/verify-pickup", icon: QrCodeIcon },
       { name: "Multiplex Pulse", path: "/admin/multiplex-pulse", icon: ActivityIcon },
       { name: "Open Screen", path: "/admin/open-screen", icon: ClapperboardIcon },
+      { name: "Prediction Game", path: "/admin/predictions", icon: TrophyIcon },
     ],
   },
   ...(adminRole === "superAdmin"

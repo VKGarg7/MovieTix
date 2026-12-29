@@ -57,6 +57,7 @@ const CommunityHosts = lazy(() => import('./pages/admin/CommunityHosts'))
 const CommunityScreeningBrowse = lazy(() => import('./pages/CommunityScreeningBrowse'))
 const CommunityHostApply = lazy(() => import('./pages/CommunityHostApply'))
 const CommunityMyRequests = lazy(() => import('./pages/CommunityMyRequests'))
+const Predictions = lazy(() => import('./pages/Predictions'))
 
 const App = () => {
 
@@ -112,6 +113,7 @@ const App = () => {
         <Route path='/community/screenings' element={<CommunityScreeningBrowse/>} />
         <Route path='/community/apply' element={<CommunityHostApply/>} />
         <Route path='/community/my-requests' element={<CommunityMyRequests/>} />
+        <Route path='/predictions' element={<Predictions/>} />
 
         <Route path='/favourite' element={<Favourite/>} />
         <Route path='/theaters' element={<Theaters/>} />
@@ -135,6 +137,7 @@ const App = () => {
           <Route path='multiplex-pulse' element={<MultiplexPulse/>}/>
           <Route path='open-screen' element={<OpenScreen/>}/>
           <Route path='community-hosts' element={<CommunityHosts/>}/>
+          <Route path='predictions' element={<Predictions/>}/>
         </Route>
 
       </Routes>

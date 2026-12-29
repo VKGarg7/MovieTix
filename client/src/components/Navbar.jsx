@@ -26,6 +26,7 @@ const navLinks = [
   { to: "/flash-seats", label: "Flash Seats" },
   { to: "/theaters", label: "Theaters" },
   { to: "/community/screenings", label: "Open Screen" },
+  { to: "/predictions", label: "Prediction Game" },
 ];
 
 const Navbar = ({ onChangeLocation }) => {
