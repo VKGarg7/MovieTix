@@ -8,6 +8,7 @@ import {
     cancelGroupBooking,
     giftTicket,
 } from '../controllers/groupBookingController.js';
+import { excludeUsualCrewMember, getUsualCrew } from '../controllers/standingCrewController.js';
 import { protectUser } from '../middleware/auth.js';
 import { groupStatusPollingLimiter } from '../middleware/rateLimit.js';
 
@@ -21,7 +22,7 @@ const groupBookingRouter = express.Router();
  *     tags: [GroupBooking]
  *     security:
  *       - bearerAuth: []
- *     description: "Auth: signed-in user (becomes the organizer). Seats are atomically locked in the show's occupiedSeats, same mechanism as a normal booking."
+ *     description: "Auth: signed-in user (becomes the organizer). Seats are atomically locked in the show's occupiedSeats, same mechanism as a normal booking. Optional inviteeUserIds must be recognized, non-excluded usual-crew members; they receive the claim link by email."
  *     requestBody:
  *       required: true
  *       content:
@@ -37,6 +38,10 @@ const groupBookingRouter = express.Router();
  *                 maxItems: 30
  *               expiresInHours: { type: integer, example: 24, description: "Defaults to 24, max 72." }
  *               organizerNote: { type: string, example: "Friday night watch party!" }
+ *               inviteeUserIds:
+ *                 type: array
+ *                 maxItems: 30
+ *                 items: { type: string }
  *     responses:
  *       200:
  *         description: Group booking created
@@ -59,6 +64,52 @@ const groupBookingRouter = express.Router();
  *         $ref: '#/components/responses/ServerError'
  */
 groupBookingRouter.post('/create', protectUser, createGroupBooking);
+
+/**
+ * @openapi
+ * /group-booking/usual-crew:
+ *   get:
+ *     summary: Get the authenticated user's recurring group-booking companions
+ *     tags: [GroupBooking]
+ *     security:
+ *       - bearerAuth: []
+ *     description: "Returns users who shared at least 3 completed group bookings in the last 180 days, excluding anyone the caller has hidden."
+ *     responses:
+ *       200:
+ *         description: Recognized crew members with shared-booking counts
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ */
+groupBookingRouter.get('/usual-crew', protectUser, getUsualCrew);
+
+/**
+ * @openapi
+ * /group-booking/usual-crew/exclude:
+ *   post:
+ *     summary: Permanently exclude a recurring companion from future crew suggestions
+ *     tags: [GroupBooking]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [companionUserId]
+ *             properties:
+ *               companionUserId: { type: string }
+ *     responses:
+ *       200:
+ *         description: Companion excluded from future suggestions
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       401:
+ *         $ref: '#/components/responses/Unauthenticated'
+ *       404:
+ *         $ref: '#/components/responses/NotFound'
+ */
+groupBookingRouter.post('/usual-crew/exclude', protectUser, excludeUsualCrewMember);
 
 /**
  * @openapi

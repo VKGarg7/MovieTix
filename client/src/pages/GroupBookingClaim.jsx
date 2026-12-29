@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-hot-toast";
 import { ArrowRightIcon } from "lucide-react";
 import { SignIn } from "@clerk/clerk-react";
@@ -14,6 +14,7 @@ const MAX_CLAIM_SEATS = 5;
 
 const GroupBookingClaim = () => {
   const { groupId } = useParams();
+  const navigate = useNavigate();
   const { axios, getToken, user } = useAppContext();
 
   const [groupStatus, setGroupStatus] = useState(null);
@@ -63,7 +64,14 @@ const GroupBookingClaim = () => {
       );
 
       if (data.success) {
-        window.location.href = data.url;
+        if (data.isPaid) {
+          toast.success("Seats claimed and paid successfully");
+          navigate("/my-bookings");
+        } else if (data.url) {
+          window.location.href = data.url;
+        } else {
+          toast.error("Checkout could not be started. Please try again.");
+        }
       } else {
         toast.error(data.message);
       }

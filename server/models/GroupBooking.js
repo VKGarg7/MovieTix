@@ -12,6 +12,7 @@ const groupBookingSchema = new mongoose.Schema({
     organizerId: {type: String, required: true, ref: 'User'},
     show: {type: String, required: true, ref: 'Show'},
     seatBlock: {type: [String], required: true},
+    invitedUserIds: { type: [{ type: String, ref: 'User' }], default: [] },
     claims: {type: [claimSchema], default: []},
     expiresAt: {type: Date, required: true},
     status: {type: String, enum: ['active', 'expired', 'cancelled', 'completed'], default: 'active'},
@@ -20,6 +21,7 @@ const groupBookingSchema = new mongoose.Schema({
 
 groupBookingSchema.index({ expiresAt: 1 });
 groupBookingSchema.index({ organizerId: 1, createdAt: -1 });
+groupBookingSchema.index({ 'claims.userId': 1, status: 1 });
 
 const GroupBooking = mongoose.model('GroupBooking', groupBookingSchema);
 
